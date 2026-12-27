@@ -1,5 +1,12 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import { formatIeltsText } from './ieltsFormat.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 describe('IELTS editorial text formatter', () => {
   test('parses headings, numbered questions, and prose cleanly', () => {

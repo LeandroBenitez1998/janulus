@@ -747,6 +747,8 @@ pub fn janulus_root(flag: u32) -> u32 {
         let _ = safe_voices(one)
         let _ = safe_science(one)
         let _ = safe_exams(one)
+        let _ = safe_format(one)
+        let _ = safe_tutor(one)
     }
     0x4a4e_4c53
 }

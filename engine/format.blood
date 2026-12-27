@@ -1,0 +1,621 @@
+namespace janulus_engine
+
+// ── Editorial Text Formatters (Grammar PDF + IELTS Booklet) ───────────────────
+
+@derive(std.Json)
+pub struct GrammarNotePart {
+    pub body: str
+    pub examples: str
+}
+
+@derive(std.Json)
+pub struct GrammarBlockOut {
+    pub kind: str
+    pub num: str
+    pub text: str
+    pub examples: str
+    pub notes: Vec<GrammarNotePart>
+}
+
+@derive(std.Json)
+pub struct IeltsBlockOut {
+    pub kind: str
+    pub num: str
+    pub key: str
+    pub note: str
+    pub speaker: str
+    pub letter: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct FormatReq {
+    pub op: str
+    pub raw: str
+    pub mode: str
+}
+
+@derive(std.Json)
+pub struct GrammarBlocksReply {
+    pub blocks: Vec<GrammarBlockOut>
+}
+
+@derive(std.Json)
+pub struct IeltsBlocksReply {
+    pub blocks: Vec<IeltsBlockOut>
+}
+
+fn is_upper_ascii(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+fn is_spanish_upper_char(c: u32) -> bool {
+    (c >= 65 && c <= 90) ||
+    c == 0x00C1 || c == 0x00C9 || c == 0x00CD || c == 0x00D3 || c == 0x00DA || c == 0x00D1
+}
+
+fn is_spanish_lower_char(c: u32) -> bool {
+    (c >= 97 && c <= 122) ||
+    c == 0x00E1 || c == 0x00E9 || c == 0x00ED || c == 0x00F3 || c == 0x00FA || c == 0x00F1
+}
+
+fn is_likely_grammar_subheading(raw: str) -> bool {
+    let s = raw.trim()
+    if s.is_empty() || s.len() > 58 { return false }
+    if is_digit(s.byte(0)) { return false }
+    let first_seen = false
+    let upper_count: u64 = 0
+    let idx: u64 = 0
+    let n = s.len()
+    for c in s.chars() {
+        if !first_seen {
+            if !is_spanish_upper_char(c) { return false }
+            first_seen = true
+        }
+        let ok = is_spanish_upper_char(c) ||
+                 (c >= 48 && c <= 57) ||
+                 c == 32 || c == 47 || c == 40 || c == 41 || c == 44 ||
+                 c == 45 || c == 0x2013 || c == 58
+        if !ok { return false }
+        if is_spanish_upper_char(c) { upper_count += 1 }
+        idx += 1
+    }
+    let _ = n
+    upper_count >= 4 && idx >= 3
+}
+
+fn strip_trailing_colon(s: str) -> str {
+    if s.ends_with(":") {
+        return s[0..(s.len() - 1)].clone()
+    }
+    s.clone()
+}
+
+fn starts_with_note_marker(s: str) -> bool {
+    let lo = ascii_lower_str(s.trim())
+    has_prefix_word(lo, "ahora bien") ||
+    has_prefix_word(lo, "sin embargo") ||
+    has_prefix_word(lo, "en cambio") ||
+    has_prefix_word(lo, "ojo") ||
+    has_prefix_word(lo, "nota") ||
+    has_prefix_word(lo, "atenci\u{00f3}n") ||
+    has_prefix_word(lo, "atencion") ||
+    has_prefix_word(lo, "importante") ||
+    has_prefix_word(lo, "tambi\u{00e9}n es") ||
+    has_prefix_word(lo, "tambien es") ||
+    has_prefix_word(lo, "no obstante")
+}
+
+fn has_prefix_word(lo: str, prefix: str) -> bool {
+    if !lo.starts_with(prefix) { return false }
+    if lo.len() == prefix.len() { return true }
+    !is_boundary_word_byte(lo.byte(prefix.len()))
+}
+
+fn match_rule_prefix(s: str) -> (bool, str, str) {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n && is_digit(s.byte(i)) && i < 2 {
+        i += 1
+    }
+    if i == 0 { return (false, "", "") }
+    let num = s[0..i].clone()
+    while i < n && s.byte(i) == ' ' {
+        i += 1
+    }
+    if i >= n { return (false, "", "") }
+    let sep = s.byte(i)
+    if sep != '.' && sep != '-' && sep != ')' { return (false, "", "") }
+    i += 1
+    let rest = s[i..n].trim()
+    if rest.is_empty() { return (false, "", "") }
+    (true, num, rest.clone())
+}
+
+fn find_example_split(text: str) -> (str, str) {
+    let lo = ascii_lower_str(text)
+    let markers: [str; 4] = ["por ejemplo:", "por ej.:", "ejs.:", "ej.:"]
+    let best_pos: u64 = text.len()
+    let best_len: u64 = 0
+    for m in markers {
+        let p: Option<u64> = try {
+            Option.Some { value: lo.find(m)? }
+        } catch {
+            NotFound { .. } => Option.None,
+        }
+        match p {
+            .Some { value: idx } => {
+                if idx < best_pos {
+                    let left_ok = idx == 0 || !is_boundary_word_byte(lo.byte(idx - 1))
+                    if left_ok {
+                        best_pos = idx
+                        best_len = m.len()
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    if best_len == 0 {
+        return (text.clone(), "")
+    }
+    let body = text[0..best_pos].trim()
+    let rest = text[(best_pos + best_len)..text.len()].trim()
+    if body.is_empty() || rest.is_empty() {
+        return (text.clone(), "")
+    }
+    (body.clone(), rest.clone())
+}
+
+fn join_wrapped_lines(lines: [str]) -> str {
+    let out = ""
+    for raw in lines {
+        let s = raw.trim()
+        if s.is_empty() { continue }
+        if out.is_empty() {
+            out = s.clone()
+        } else {
+            let starts_lower = false
+            for c in s.chars() {
+                starts_lower = is_spanish_lower_char(c)
+                break
+            }
+            if out.ends_with("-") && starts_lower {
+                out = "${out[0..(out.len() - 1)]}$s"
+            } else {
+                out = "$out $s"
+            }
+        }
+    }
+    out = out.trim().clone()
+    out = out.replace("  ", " ").replace("  ", " ")
+    out
+}
+
+fn make_grammar_simple(kind: str, text: str, examples: str) -> GrammarBlockOut {
+    GrammarBlockOut { kind: kind.clone(), num: "", text: text.clone(), examples: examples.clone(), notes: [] }
+}
+
+fn flush_grammar_buf(
+    mut buffer: Vec<str>,
+    has_rule: bool,
+    mut rule_text: str,
+    mut rule_extra: Vec<str>,
+    mut blocks: Vec<GrammarBlockOut>,
+) {
+    if buffer.len() == 0 { return }
+    let text = join_wrapped_lines(buffer)
+    buffer.clear()
+    if text.is_empty() { return }
+    if has_rule {
+        if rule_text.is_empty() {
+            rule_text = text
+        } else {
+            rule_extra.push(text)
+        }
+    } else {
+        let split = find_example_split(text)
+        let kind = if starts_with_note_marker(text) { "note" } else { "paragraph" }
+        blocks.push(make_grammar_simple(kind, split.0, split.1))
+    }
+}
+
+pub fn format_grammar_body(raw_body: str) -> Vec<GrammarBlockOut> {
+    let normalized = raw_body.replace("\r\n", "\n")
+    let blocks: Vec<GrammarBlockOut> = []
+    let buffer: Vec<str> = []
+    let has_rule = false
+    let rule_num = ""
+    let rule_text = ""
+    let rule_extra: Vec<str> = []
+
+    for raw_line in normalized.lines() {
+        let s = raw_line.trim()
+        if s.is_empty() {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            if has_rule {
+                let split = find_example_split(rule_text)
+                let notes: Vec<GrammarNotePart> = []
+                for ex in rule_extra {
+                    let ns = find_example_split(ex)
+                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+                }
+                blocks.push(GrammarBlockOut {
+                    kind: "rule",
+                    num: rule_num.clone(),
+                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
+                    examples: split.1,
+                    notes: notes,
+                })
+                has_rule = false
+                rule_num = ""
+                rule_text = ""
+                rule_extra = []
+            }
+            continue
+        }
+
+        if is_likely_grammar_subheading(s) {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            if has_rule {
+                let split = find_example_split(rule_text)
+                let notes: Vec<GrammarNotePart> = []
+                for ex in rule_extra {
+                    let ns = find_example_split(ex)
+                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+                }
+                blocks.push(GrammarBlockOut {
+                    kind: "rule",
+                    num: rule_num.clone(),
+                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
+                    examples: split.1,
+                    notes: notes,
+                })
+                has_rule = false
+                rule_num = ""
+                rule_text = ""
+                rule_extra = []
+            }
+            blocks.push(make_grammar_simple("subheading", strip_trailing_colon(s), ""))
+            continue
+        }
+
+        let rm = match_rule_prefix(s)
+        if rm.0 {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            if has_rule {
+                let split = find_example_split(rule_text)
+                let notes: Vec<GrammarNotePart> = []
+                for ex in rule_extra {
+                    let ns = find_example_split(ex)
+                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+                }
+                blocks.push(GrammarBlockOut {
+                    kind: "rule",
+                    num: rule_num.clone(),
+                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
+                    examples: split.1,
+                    notes: notes,
+                })
+            }
+            has_rule = true
+            rule_num = rm.1
+            rule_text = ""
+            rule_extra = []
+            buffer.push(rm.2)
+            continue
+        }
+
+        if has_rule && starts_with_note_marker(s) && buffer.len() > 0 {
+            let done_text = join_wrapped_lines(buffer)
+            buffer = []
+            if rule_text.is_empty() { rule_text = done_text } else { rule_extra.push(done_text) }
+            buffer.push(s.clone())
+            continue
+        }
+
+        if raw_line.contains("  ") && buffer.len() > 0 {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+        }
+        buffer.push(s.clone())
+    }
+
+    flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+    if has_rule {
+        let split = find_example_split(rule_text)
+        let notes: Vec<GrammarNotePart> = []
+        for ex in rule_extra {
+            let ns = find_example_split(ex)
+            notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+        }
+        blocks.push(GrammarBlockOut {
+            kind: "rule",
+            num: rule_num,
+            text: if split.0.is_empty() { rule_text } else { split.0 },
+            examples: split.1,
+            notes: notes,
+        })
+    }
+    blocks
+}
+
+fn is_known_speaker(word: str) -> bool {
+    word == "Man" || word == "Woman" || word == "Narrator" || word == "Interviewer" ||
+    word == "Candidate" || word == "Student" || word == "Lecturer" || word == "Tutor" ||
+    word == "Guide" || word == "Agent" || word == "Receptionist" || word == "Officer" ||
+    word == "Manager" || word == "Doctor" || word == "Speaker" || word == "Host" ||
+    word == "Guest" || word == "Caller" || word == "Customer" || word == "Assistant" ||
+    word == "Mark" || word == "Anna" || word == "Sarah" || word == "John" ||
+    word == "David" || word == "Emma" || word == "Claire" || word == "Tom" ||
+    word == "Peter" || word == "Lisa" || word == "Sam"
+}
+
+fn is_ielts_heading(line: str) -> bool {
+    if line.is_empty() || line.len() >= 95 { return false }
+    if line.starts_with("PASSAGE ") || line.starts_with("SECTION ") || line.starts_with("PART ") ||
+       line.starts_with("TASK ") || line.starts_with("Reading Passage ") || line.starts_with("Questions ") ||
+       line == "The questions" || line == "MODEL ANSWERS" || line == "ANSWERS" || line == "TRANSCRIPT" ||
+       line.starts_with("Part ") || line.starts_with("Task ") {
+        return true
+    }
+    if line.len() >= 7 && line.len() <= 70 && is_upper_ascii(line.byte(0)) {
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            let ok = is_upper_ascii(b) || is_digit(b) || b == ' ' || b == ',' ||
+                     b == '\'' || b == '-' || b == ':' || b == '(' || b == ')'
+            if !ok { return false }
+        }
+        return true
+    }
+    false
+}
+
+fn match_leading_num(line: str) -> (bool, str, str) {
+    let n = line.len()
+    let i: u64 = 0
+    while i < n && is_digit(line.byte(i)) && i < 2 {
+        i += 1
+    }
+    if i == 0 || i >= n || line.byte(i) != ' ' { return (false, "", "") }
+    let num = line[0..i].clone()
+    let rest = line[(i + 1)..n].trim()
+    if rest.is_empty() { return (false, "", "") }
+    (true, num, rest.clone())
+}
+
+fn match_answer_line(line: str) -> (bool, str, str, str) {
+    let m = match_leading_num(line)
+    if !m.0 { return (false, "", "", "") }
+    let dot_pos: Option<u64> = try {
+        Option.Some { value: m.2.find(".")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match dot_pos {
+        .Some { value: idx } => {
+            if idx == 0 || idx > 36 { return (false, "", "", "") }
+            let key = m.2[0..idx].trim()
+            if key.split(" ").len() > 5 { return (false, "", "", "") }
+            let note = m.2[(idx + 1)..m.2.len()].trim()
+            (true, m.1, key.clone(), note.clone())
+        }
+        .None => (false, "", "", ""),
+    }
+}
+
+fn match_speaker_line(line: str) -> (bool, str, str) {
+    let colon: Option<u64> = try {
+        Option.Some { value: line.find(": ")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match colon {
+        .Some { value: idx } => {
+            if idx > 0 && idx <= 20 {
+                let sp = line[0..idx].trim()
+                let first = sp.split(" ")[0]
+                if is_known_speaker(first) {
+                    return (true, sp.clone(), line[(idx + 2)..line.len()].trim().clone())
+                }
+            }
+        }
+        .None => (),
+    }
+    let sp_idx: Option<u64> = try {
+        Option.Some { value: line.find(" ")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match sp_idx {
+        .Some { value: idx } => {
+            let first = line[0..idx].clone()
+            if is_known_speaker(first) {
+                let rest = line[(idx + 1)..line.len()].trim()
+                if !rest.is_empty() {
+                    return (true, first, rest.clone())
+                }
+            }
+            (false, "", "")
+        }
+        .None => (false, "", ""),
+    }
+}
+
+fn ends_sentence(line: str) -> bool {
+    let s = line.trim()
+    if s.is_empty() { return false }
+    let last = s.byte(s.len() - 1)
+    last == '.' || last == '!' || last == '?' || last == '"' || last == '\''
+}
+
+fn make_ielts(kind: str, text: str) -> IeltsBlockOut {
+    IeltsBlockOut { kind: kind.clone(), num: "", key: "", note: "", speaker: "", letter: "", text: text.clone() }
+}
+
+pub fn format_ielts_text(raw: str, mode: str) -> Vec<IeltsBlockOut> {
+    let normalized = raw.replace("\r\n", "\n")
+    let blocks: Vec<IeltsBlockOut> = []
+    let para: Vec<str> = []
+
+    for raw_line in normalized.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+
+        if mode == "answers" {
+            let ma = match_answer_line(line)
+            if ma.0 {
+                if para.len() > 0 {
+                    blocks.push(make_ielts("para", std.text.join(para, " ")))
+                    para = []
+                }
+                blocks.push(IeltsBlockOut { kind: "answer", num: ma.1, key: ma.2, note: ma.3, speaker: "", letter: "", text: "" })
+                continue
+            }
+            if blocks.len() > 0 && !is_digit(line.byte(0)) {
+                let li = blocks.len() - 1
+                if blocks[li].kind == "answer" {
+                    let prev_note = blocks[li].note.clone()
+                    blocks[li] = IeltsBlockOut {
+                        kind: "answer",
+                        num: blocks[li].num.clone(),
+                        key: blocks[li].key.clone(),
+                        note: if prev_note.is_empty() { line.clone() } else { "$prev_note $line" },
+                        speaker: "",
+                        letter: "",
+                        text: "",
+                    }
+                    continue
+                }
+            }
+        }
+
+        if mode == "transcript" {
+            let ms = match_speaker_line(line)
+            if ms.0 {
+                if para.len() > 0 {
+                    blocks.push(make_ielts("para", std.text.join(para, " ")))
+                    para = []
+                }
+                blocks.push(IeltsBlockOut { kind: "speaker", num: "", key: "", note: "", speaker: ms.1, letter: "", text: ms.2 })
+                continue
+            }
+        }
+
+        if is_ielts_heading(line) {
+            if para.len() > 0 {
+                blocks.push(make_ielts("para", std.text.join(para, " ")))
+                para = []
+            }
+            blocks.push(make_ielts("heading", line.clone()))
+            continue
+        }
+
+        let mq = match_leading_num(line)
+        if mq.0 && (line.contains("___") || line.ends_with("?") || line.len() < 130) {
+            if para.len() > 0 {
+                blocks.push(make_ielts("para", std.text.join(para, " ")))
+                para = []
+            }
+            blocks.push(IeltsBlockOut { kind: "question", num: mq.1, key: "", note: "", speaker: "", letter: "", text: mq.2 })
+            continue
+        }
+
+        if line.len() >= 3 && line.len() < 110 && line.byte(0) >= 'A' && line.byte(0) <= 'H' && line.byte(1) == ' ' {
+            if para.len() > 0 {
+                blocks.push(make_ielts("para", std.text.join(para, " ")))
+                para = []
+            }
+            blocks.push(IeltsBlockOut { kind: "option", num: "", key: "", note: "", speaker: "", letter: line[0..1].clone(), text: line[1..line.len()].trim().clone() })
+            continue
+        }
+
+        if line.starts_with("- ") || line.starts_with("* ") {
+            if para.len() > 0 {
+                blocks.push(make_ielts("para", std.text.join(para, " ")))
+                para = []
+            }
+            blocks.push(make_ielts("bullet", line[2..line.len()].trim().clone()))
+            continue
+        }
+
+        if line.starts_with("\u{2022} ") {
+            if para.len() > 0 {
+                blocks.push(make_ielts("para", std.text.join(para, " ")))
+                para = []
+            }
+            blocks.push(make_ielts("bullet", line[4..line.len()].trim().clone()))
+            continue
+        }
+
+        para.push(line.clone())
+        let joined = std.text.join(para, " ")
+        if joined.len() > 420 && ends_sentence(line) {
+            blocks.push(make_ielts("para", joined))
+            para = []
+        }
+    }
+    if para.len() > 0 {
+        blocks.push(make_ielts("para", std.text.join(para, " ")))
+    }
+    blocks
+}
+
+pub fn safe_format(doc: [u8]) -> str {
+    let decoded: Option<FormatReq> = try {
+        Option.Some { value: std.json.decode_bytes<FormatReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "grammar" {
+                std.json.encode(GrammarBlocksReply { blocks: format_grammar_body(req.raw) })
+            } else if req.op == "ielts" {
+                std.json.encode(IeltsBlocksReply { blocks: format_ielts_text(req.raw, req.mode) })
+            } else {
+                error_json("operaci\u{00f3}n de format desconocida")
+            }
+        }
+        .None => error_json("JSON de format inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_format")
+pub fn janulus_format(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_format(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "format_grammar_body parses subheadings, paragraphs, rules, examples, and notes" {
+    let raw = "FORMAS:\nGeneralmente en ingl\u{00e9}s el plural se obtiene\na\u{00f1}adiendo una -s al singular.\n1. Cuando el nombre acaba en -s o -x,\nse a\u{00f1}ade -es. Por ejemplo: bus, buses; box, boxes.\n2. Cuando acaba en -f o -fe:\nAhora bien, algunos sustantivos cambian a -ves."
+    let blocks = format_grammar_body(raw)
+    assert blocks.len() == 4
+    assert blocks[0].kind == "subheading"
+    assert blocks[0].text == "FORMAS"
+    assert blocks[1].kind == "paragraph"
+    assert blocks[2].kind == "rule"
+    assert blocks[2].num == "1"
+    assert blocks[2].examples == "bus, buses; box, boxes."
+    assert blocks[3].kind == "rule"
+    assert blocks[3].notes.len() == 1
+}
+
+test "format_ielts_text parses doc, transcript speakers, and answer continuations" {
+    let doc = format_ielts_text("PASSAGE 1\nQuestions 1-5\n1 The programme starts on ______.\nA October\nB November\nThis is a regular reading paragraph about cities.", "doc")
+    assert doc.len() == 6
+    assert doc[0].kind == "heading"
+    assert doc[2].kind == "question"
+    assert doc[3].kind == "option"
+    assert doc[5].kind == "para"
+
+    let tr = format_ielts_text("Lecturer Welcome everyone to today.\nWoman Thanks for having us.", "transcript")
+    assert tr[0].kind == "speaker"
+    assert tr[0].speaker == "Lecturer"
+    assert tr[1].speaker == "Woman"
+
+    let ans = format_ielts_text("19 B. The boat ride takes twelve hours.\nExtra detail here.", "answers")
+    assert ans[0].kind == "answer"
+    assert ans[0].key == "B"
+    assert ans[0].note.contains("Extra detail here.")
+}

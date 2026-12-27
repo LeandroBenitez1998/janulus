@@ -1,0 +1,515 @@
+namespace janulus_engine
+
+// ── Prof. Julian Tutor Context & State Machine ────────────────────────────────
+
+@derive(std.Json)
+pub struct TutorErrorItem {
+    pub heard: str
+    pub better: str
+    pub why_es: str
+    pub source: str
+}
+
+@derive(std.Json)
+pub struct TutorStrandItem {
+    pub id: str
+    pub label: str
+    pub formatted_time: str
+    pub pct: u64
+}
+
+@derive(std.Json)
+pub struct TutorSnapshotInput {
+    pub active_level: str
+    pub placement_level: str
+    pub placement_pct: u64
+    pub has_placement: bool
+    pub topic_id: str
+    pub topic_title: str
+    pub xp: u64
+    pub streak: u64
+    pub today_reps: u64
+    pub done_blocks: u64
+    pub srs_total: u64
+    pub srs_due: u64
+    pub has_retention: bool
+    pub retention_pct: u64
+    pub total_attempts: u64
+    pub mature_count: u64
+    pub leech_count: u64
+    pub wb_tracked: u64
+    pub wb_mastered: u64
+    pub wb_due: u64
+    pub strands_formatted: str
+    pub weakest_strand: str
+    pub strands_breakdown: Vec<TutorStrandItem>
+    pub recent_errors: Vec<TutorErrorItem>
+    pub exams_taken: u64
+    pub has_best_exam: bool
+    pub best_exam_band: f64
+}
+
+@derive(std.Json)
+pub struct QuickPromptOut {
+    pub id: str
+    pub label: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct GuidanceOut {
+    pub section_label: str
+    pub title: str
+    pub body: str
+    pub action_label: str
+    pub action_tab: str
+    pub urgent: bool
+}
+
+@derive(std.Json)
+pub struct RoadmapStepOut {
+    pub id: str
+    pub tag: str
+    pub title: str
+    pub detail: str
+    pub tab: str
+}
+
+@derive(std.Json)
+pub struct TutorStateInput {
+    pub mic_listening: bool
+    pub busy: bool
+    pub speaking: bool
+    pub has_feedback: bool
+    pub last_error: bool
+    pub error_count: u64
+}
+
+@derive(std.Json)
+pub struct TutorReq {
+    pub op: str
+    pub text: str
+    pub fallback_lang: str
+    pub lang_mode: str
+    pub tab: str
+    pub sub_mode: str
+    pub snapshot: TutorSnapshotInput
+    pub avatar: TutorStateInput
+}
+
+@derive(std.Json)
+pub struct QuickPromptsReply {
+    pub prompts: Vec<QuickPromptOut>
+}
+
+@derive(std.Json)
+pub struct RoadmapReply {
+    pub steps: Vec<RoadmapStepOut>
+}
+
+pub fn derive_tutor_state(a: TutorStateInput) -> str {
+    if a.mic_listening { return "listening" }
+    if a.busy { return "thinking" }
+    if a.speaking { return "speaking" }
+    if a.has_feedback && !a.last_error {
+        return if a.error_count > 0 { "correcting" } else { "celebrating" }
+    }
+    "idle"
+}
+
+fn has_spanish_diacritic(s: str) -> bool {
+    for c in s.chars() {
+        if c == 0x00E1 || c == 0x00E9 || c == 0x00ED || c == 0x00F3 || c == 0x00FA ||
+           c == 0x00C1 || c == 0x00C9 || c == 0x00CD || c == 0x00D3 || c == 0x00DA ||
+           c == 0x00F1 || c == 0x00D1 || c == 0x00BF || c == 0x00A1 {
+            return true
+        }
+    }
+    false
+}
+
+pub fn detect_reply_lang(text: str, fallback: str) -> str {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return fallback.clone() }
+    let hay = ascii_lower_str(trimmed)
+    let markers: [str; 28] = [
+        "hola", "que", "como", "para", "por", "con", "sin", "pero", "una", "uno",
+        "unas", "unos", "esta", "estas", "estoy", "muy", "bien", "tengo", "tiene",
+        "puedes", "puedo", "quiero", "ejemplo", "ejemplos", "error", "errores", "hoy", "reforzar",
+    ]
+    let hits: u64 = 0
+    for m in markers {
+        if has_word_phrase(hay, m) { hits += 1 }
+    }
+    if has_spanish_diacritic(trimmed) { hits += 2 }
+    if hits >= 2 { return "es" }
+    if fallback == "es" && hits >= 1 { return "es" }
+    if fallback == "es" { "es" } else { "en" }
+}
+
+fn section_label(tab: str, sub_mode: str) -> str {
+    let base = if tab == "today" { "Hoy \u{00b7} Plan diario" }
+        else if tab == "practice" { "Pr\u{00e1}ctica \u{00b7} Matriz activa" }
+        else if tab == "listening" { "O\u{00ed}do \u{00b7} Input y pronunciaci\u{00f3}n" }
+        else if tab == "speaking" { "Habla \u{00b7} Producci\u{00f3}n" }
+        else if tab == "study" { "Estudio \u{00b7} Gram\u{00e1}tica y Workbook" }
+        else if tab == "exams" { "Ex\u{00e1}menes \u{00b7} Evaluaci\u{00f3}n IELTS" }
+        else if tab == "matrix" { "Matriz \u{00b7} Bloques Janulus" }
+        else if tab == "progress" { "Progreso \u{00b7} M\u{00e9}tricas reales" }
+        else if tab == "docs" { "Docs \u{00b7} Gu\u{00ed}a del m\u{00e9}todo" }
+        else { tab.clone() }
+    if sub_mode.is_empty() { base } else { "$base \u{00b7} $sub_mode" }
+}
+
+pub fn build_tutor_system_prompt(s: TutorSnapshotInput, lang_mode: str) -> str {
+    let level = if s.active_level.is_empty() { "A1" } else { s.active_level.clone() }
+    let lang_rule = if lang_mode == "es" {
+        "Respond ALWAYS in warm, clear Spanish (neutral or light Rioplatense), using short English examples only to teach phrases or corrections."
+    } else if lang_mode == "en" {
+        "Respond ONLY in clear English matching CEFR $level. Keep sentences short and natural. Only add a brief Spanish hint if the learner explicitly asks in Spanish."
+    } else {
+        "Respond bilingually: if the learner writes in Spanish, answer clearly in Spanish with concrete English examples; if the learner writes in English, reply naturally in English at their level and add a short Spanish tip ONLY for corrections."
+    }
+
+    let err_lines: Vec<str> = []
+    if s.recent_errors.len() == 0 {
+        err_lines.push("  (none recorded yet)")
+    } else {
+        let i: u64 = 0
+        for e in s.recent_errors {
+            i += 1
+            let reason = if !e.why_es.is_empty() { e.why_es.clone() } else { e.source.clone() }
+            err_lines.push("  $i. Said: \"${e.heard}\" -> Better: \"${e.better}\" ($reason)")
+        }
+    }
+
+    let strand_lines: Vec<str> = []
+    if s.strands_breakdown.len() == 0 {
+        strand_lines.push("  (no time recorded today)")
+    } else {
+        for st in s.strands_breakdown {
+            strand_lines.push("  - ${st.label}: ${st.formatted_time} (${st.pct}%)")
+        }
+    }
+
+    let place_info = if s.has_placement {
+        " (diagnostic test: ${s.placement_level}, ${s.placement_pct}%)"
+    } else {
+        " (no diagnostic test yet)"
+    }
+    let topic_info = if !s.topic_id.is_empty() {
+        let tt = if !s.topic_title.is_empty() { s.topic_title.clone() } else { "unknown" }
+        "${s.topic_id} \u{2014} $tt"
+    } else {
+        "none selected yet"
+    }
+    let ret_info = if s.has_retention {
+        "${s.retention_pct}% (${s.total_attempts} attempts)"
+    } else {
+        "no attempts yet"
+    }
+    let exam_info = if s.has_best_exam {
+        "${s.exams_taken} (best Band ${s.best_exam_band})"
+    } else {
+        "${s.exams_taken}"
+    }
+    let weak_info = if !s.weakest_strand.is_empty() {
+        " | Weakest: ${s.weakest_strand}"
+    } else {
+        ""
+    }
+
+    let lines: Vec<str> = [
+        "You are Prof. Julian, a warm, honest, concise English tutor embedded inside Janulus Studio.",
+        "STRICT GROUNDING RULE: Use ONLY the real learner stats below. NEVER invent scores, topics, or completed lessons that are not listed here. If a metric is 0 or null, say honestly that it has no data yet.",
+        lang_rule,
+        "Keep replies concise (3-6 lines max). Give 1 concrete example or correction and 1 clear next action.",
+        "",
+        "REAL LEARNER SNAPSHOT:",
+        "- Active CEFR level: $level$place_info",
+        "- Current lesson/topic: $topic_info",
+        "- Streak: ${s.streak} day(s) | Today reps: ${s.today_reps} | Blocks marked today: ${s.done_blocks}/4 | XP: ${s.xp}",
+        "- SRS queue: ${s.srs_due} due / ${s.srs_total} total | Real retention: $ret_info | Mature items (>=7d): ${s.mature_count} | Leeches (>=3 fails): ${s.leech_count}",
+        "- Workbook tracked in SRS: ${s.wb_mastered}/${s.wb_tracked} mastered (${s.wb_due} due)",
+        "- Exams completed: $exam_info",
+        "- Today real active study time (Paul Nation Four Strands): ${s.strands_formatted}$weak_info",
+    ]
+    for sl in strand_lines { lines.push(sl.clone()) }
+    lines.push("- Recent detected speaking/writing errors:")
+    for el in err_lines { lines.push(el.clone()) }
+    std.text.join(lines, "\n")
+}
+
+pub fn build_quick_prompts(s: TutorSnapshotInput) -> Vec<QuickPromptOut> {
+    let prompts: Vec<QuickPromptOut> = [
+        QuickPromptOut {
+            id: "status",
+            label: "\u{00bf}C\u{00f3}mo voy hoy?",
+            text: "\u{00bf}C\u{00f3}mo voy hoy seg\u{00fa}n mis datos reales y qu\u{00e9} deber\u{00ed}a reforzar primero?",
+        },
+    ]
+    if !s.topic_title.is_empty() {
+        prompts.push(QuickPromptOut {
+            id: "topic",
+            label: "Repasar ${s.topic_id}",
+            text: "Explicame en simple el tema \"${s.topic_title}\" (${s.topic_id}) con 3 ejemplos \u{00fa}tiles para decir en voz alta.",
+        })
+    }
+    if s.recent_errors.len() > 0 {
+        let first = if !s.recent_errors[0].heard.is_empty() { s.recent_errors[0].heard.clone() } else { s.recent_errors[0].better.clone() }
+        prompts.push(QuickPromptOut {
+            id: "error",
+            label: "Corregir mi \u{00fa}ltimo error",
+            text: "Ayudame a corregir mi error reciente: \"$first\". Dame 2 ejercicios cortos.",
+        })
+    }
+    let lv = if s.active_level.is_empty() { "A1" } else { s.active_level.clone() }
+    prompts.push(QuickPromptOut {
+        id: "practice",
+        label: "Practicar en ingl\u{00e9}s",
+        text: "Let's practice 3 short everyday questions at $lv level, one at a time.",
+    })
+    if prompts.len() > 4 { prompts.slice(0, 4) } else { prompts }
+}
+
+pub fn build_section_guidance(tab: str, sub_mode: str, s: TutorSnapshotInput) -> GuidanceOut {
+    let label = section_label(tab, sub_mode)
+    let due = s.srs_due
+    let weak = s.weakest_strand.clone()
+    let err_count = s.recent_errors.len()
+
+    if tab == "today" {
+        if due > 0 {
+            let suf = if due == 1 { "" } else { "s" }
+            return GuidanceOut {
+                section_label: label,
+                title: "Primero liber\u{00e1} $due repaso$suf vencido$suf",
+                body: "El repaso espaciado rinde m\u{00e1}s antes de meter material nuevo. Despu\u{00e9}s segu\u{00ed} con el bloque 02.",
+                action_label: "Ir a Pr\u{00e1}ctica \u{2192}",
+                action_tab: "practice",
+                urgent: true,
+            }
+        }
+        let target_tab = if weak.contains("Input") { "listening" } else if weak.contains("Foco") { "study" } else { "practice" }
+        let cta = if target_tab == "listening" { "Abrir O\u{00ed}do \u{2192}" } else if target_tab == "study" { "Abrir Estudio \u{2192}" } else { "Abrir Pr\u{00e1}ctica \u{2192}" }
+        return GuidanceOut {
+            section_label: label,
+            title: if !weak.is_empty() { "Hoy te falta reforzar $weak" } else { "Arranc\u{00e1} con 10 min de pr\u{00e1}ctica activa" },
+            body: "Con 1 sesi\u{00f3}n enfocada por v\u{00ed}a (Input, Output, Foco y Fluidez) avanz\u{00e1}s parejo sin estancarte.",
+            action_label: cta,
+            action_tab: target_tab,
+            urgent: !weak.is_empty(),
+        }
+    }
+    if tab == "practice" {
+        return GuidanceOut {
+            section_label: label,
+            title: if sub_mode == "read" { "Sub\u{00ed} velocidad en voz alta" } else { "Pens\u{00e1} primero, revel\u{00e1} despu\u{00e9}s" },
+            body: if sub_mode == "recall" {
+                "Antes de apretar Mostrar, dec\u{00ed} la frase completa en voz alta usando el bot\u{00f3}n Mic."
+            } else if sub_mode == "cloze" {
+                "Fijate en el auxiliar y la 3.\u{00aa} persona: ah\u{00ed} nacen la mayor\u{00ed}a de los errores en espa\u{00f1}ol \u{2192} ingl\u{00e9}s."
+            } else {
+                "Repet\u{00ed} cada frase intentando imitar el ritmo natural, no palabra por palabra."
+            },
+            action_label: "Probar en Habla \u{2192}",
+            action_tab: "speaking",
+            urgent: false,
+        }
+    }
+    if tab == "listening" {
+        return GuidanceOut {
+            section_label: label,
+            title: if sub_mode == "clips" { "Min\u{00e1} 5 frases \u{00fa}tiles (no palabras sueltas)" } else if sub_mode == "shadowing" { "Grabate y comparate lado a lado" } else { "Entren\u{00e1} el o\u{00ed}do sin leer primero" },
+            body: if sub_mode == "clips" {
+                "Si est\u{00e1}s mirando Extr@ English, anot\u{00e1} solo las frases naturales (NO los errores a prop\u{00f3}sito de H\u{00e9}ctor) y cont\u{00e1} la escena en Habla."
+            } else if sub_mode == "shadowing" {
+                "Us\u{00e1} \"Grabar y escucharme\" + \"Chequear con Mic\" para medir ritmo e inteligibilidad real."
+            } else {
+                "Escuch\u{00e1} 1\u{2013}2 veces en ciego antes de revelar texto. Eso dispara tu comprensi\u{00f3}n auditiva real."
+            },
+            action_label: "Resumir en Habla \u{2192}",
+            action_tab: "speaking",
+            urgent: false,
+        }
+    }
+    if tab == "study" {
+        let topic = if !s.topic_id.is_empty() {
+            if !s.topic_title.is_empty() { "${s.topic_id} (${s.topic_title})" } else { s.topic_id.clone() }
+        } else { "" }
+        return GuidanceOut {
+            section_label: label,
+            title: if !topic.is_empty() { "Cerr\u{00e1} el circuito de $topic" } else { "Gram\u{00e1}tica \u{2192} Workbook \u{2192} Matriz" },
+            body: "No te quedes solo leyendo teor\u{00ed}a: resolv\u{00e9} 5\u{2013}8 \u{00ed}tems del Workbook y llev\u{00e1} 2 estructuras a Pr\u{00e1}ctica para automatizarlas.",
+            action_label: "Practicar ahora \u{2192}",
+            action_tab: "practice",
+            urgent: s.wb_tracked == 0,
+        }
+    }
+    if tab == "exams" {
+        return GuidanceOut {
+            section_label: label,
+            title: if s.exams_taken == 0 { "Tom\u{00e1} tu primer parcial o diagn\u{00f3}stico" } else { "Llev\u{00e1}s ${s.exams_taken} examen(es) registrados" },
+            body: "Us\u{00e1} el reloj real sin pausar. Al entregar, mand\u{00e1} las correcciones clave a SRS y entren\u{00e1} tu secci\u{00f3}n m\u{00e1}s d\u{00e9}bil.",
+            action_label: "Ver Progreso \u{2192}",
+            action_tab: "progress",
+            urgent: s.exams_taken == 0,
+        }
+    }
+    if tab == "speaking" {
+        return GuidanceOut {
+            section_label: label,
+            title: if err_count > 0 { "Ten\u{00e9}s $err_count error(es) reciente(s) para pulir" } else { "Habl\u{00e1} aunque no sea perfecto" },
+            body: "Para mejorar r\u{00e1}pido: us\u{00e1} auriculares con el mic y termin\u{00e1} cada sesi\u{00f3}n pidiendo correcciones para mandar a SRS.",
+            action_label: "Ir a Shadowing \u{2192}",
+            action_tab: "listening",
+            urgent: err_count > 0,
+        }
+    }
+    if tab == "progress" {
+        let target_tab = if weak.contains("Input") { "listening" } else if weak.contains("Foco") { "study" } else { "speaking" }
+        let cta = if target_tab == "listening" { "Ir a O\u{00ed}do \u{2192}" } else if target_tab == "study" { "Ir a Estudio \u{2192}" } else { "Ir a Habla \u{2192}" }
+        return GuidanceOut {
+            section_label: label,
+            title: if !weak.is_empty() { "Tu brecha actual: $weak" } else { "Segu\u{00ed} sumando minutos reales" },
+            body: "Mir\u{00e1} el equilibrio de las 4 v\u{00ed}as de Paul Nation (~25% cada una) y hac\u{00e9} backup JSON semanalmente.",
+            action_label: cta,
+            action_tab: target_tab,
+            urgent: !weak.is_empty(),
+        }
+    }
+    GuidanceOut {
+        section_label: label,
+        title: "Volv\u{00e9} a la acci\u{00f3}n cuando termines",
+        body: "La teor\u{00ed}a y la matriz son tu herramienta; la fluidez real llega con repetici\u{00f3}n hablada, o\u{00ed}do y pr\u{00e1}ctica diaria.",
+        action_label: "Ir a Hoy \u{2192}",
+        action_tab: "today",
+        urgent: false,
+    }
+}
+
+pub fn build_global_roadmap_steps(s: TutorSnapshotInput) -> Vec<RoadmapStepOut> {
+    let steps: Vec<RoadmapStepOut> = []
+    if s.srs_due > 0 {
+        steps.push(RoadmapStepOut {
+            id: "srs",
+            tag: "AHORA",
+            title: "Liberar ${s.srs_due} repaso(s) SRS vencidos",
+            detail: "Evita que olvides lo ya estudiado.",
+            tab: "practice",
+        })
+    }
+    if s.wb_tracked < 5 {
+        let tid = if !s.topic_id.is_empty() { s.topic_id.clone() } else if !s.active_level.is_empty() { s.active_level.clone() } else { "A1" }
+        steps.push(RoadmapStepOut {
+            id: "grammar",
+            tag: "FOCO",
+            title: "Avanzar Gram\u{00e1}tica + Workbook ($tid)",
+            detail: "Fij\u{00e1} la estructura con ejercicios reales.",
+            tab: "study",
+        })
+    }
+    let input_pct: u64 = 0
+    for st in s.strands_breakdown {
+        if st.id == "input" { input_pct = st.pct }
+    }
+    if input_pct < 25 {
+        steps.push(RoadmapStepOut {
+            id: "input",
+            tag: "INPUT",
+            title: "Sumar O\u{00ed}do real o Extr@ English",
+            detail: "Dictado, shadowing o un clip con subt\u{00ed}tulos EN.",
+            tab: "listening",
+        })
+    }
+    let err_n = s.recent_errors.len()
+    steps.push(RoadmapStepOut {
+        id: "output",
+        tag: "OUTPUT",
+        title: if err_n > 0 { "Corregir tus $err_n error(es) en Habla" } else { "Hacer 1 roleplay o resumen de 3 min" },
+        detail: "Soltarte a hablar sin traducir mentalmente.",
+        tab: "speaking",
+    })
+    if s.exams_taken == 0 {
+        steps.push(RoadmapStepOut {
+            id: "exam",
+            tag: "META",
+            title: "Rendir un parcial de tu etapa",
+            detail: "Med\u{00ed} tu nivel bajo presi\u{00f3}n de reloj.",
+            tab: "exams",
+        })
+    }
+    if steps.len() > 4 { steps.slice(0, 4) } else { steps }
+}
+
+pub fn safe_tutor(doc: [u8]) -> str {
+    let decoded: Option<TutorReq> = try {
+        Option.Some { value: std.json.decode_bytes<TutorReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "state" {
+                std.json.encode(StrOut { value: derive_tutor_state(req.avatar) })
+            } else if req.op == "lang" {
+                std.json.encode(StrOut { value: detect_reply_lang(req.text, req.fallback_lang) })
+            } else if req.op == "system_prompt" {
+                std.json.encode(StrOut { value: build_tutor_system_prompt(req.snapshot, req.lang_mode) })
+            } else if req.op == "quick_prompts" {
+                std.json.encode(QuickPromptsReply { prompts: build_quick_prompts(req.snapshot) })
+            } else if req.op == "guidance" {
+                std.json.encode(build_section_guidance(req.tab, req.sub_mode, req.snapshot))
+            } else if req.op == "roadmap" {
+                std.json.encode(RoadmapReply { steps: build_global_roadmap_steps(req.snapshot) })
+            } else {
+                error_json("operaci\u{00f3}n de tutor desconocida")
+            }
+        }
+        .None => error_json("JSON de tutor inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_tutor")
+pub fn janulus_tutor(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_tutor(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "tutor derive_tutor_state and detect_reply_lang follow exact priority" {
+    assert derive_tutor_state(TutorStateInput {
+        mic_listening: true, busy: true, speaking: false, has_feedback: false, last_error: false, error_count: 0,
+    }) == "listening"
+    assert derive_tutor_state(TutorStateInput {
+        mic_listening: false, busy: false, speaking: false, has_feedback: true, last_error: false, error_count: 1,
+    }) == "correcting"
+    assert derive_tutor_state(TutorStateInput {
+        mic_listening: false, busy: false, speaking: false, has_feedback: true, last_error: false, error_count: 0,
+    }) == "celebrating"
+    assert detect_reply_lang("Hola, hoy ten\u{00e9}s que reforzar el pasado", "en") == "es"
+    assert detect_reply_lang("Great job! Keep practicing that sentence.", "en") == "en"
+}
+
+test "tutor guidance, roadmap, and system prompt embed real learner stats" {
+    let snap = TutorSnapshotInput {
+        active_level: "B1", placement_level: "A2", placement_pct: 60, has_placement: true,
+        topic_id: "B1-T2", topic_title: "Past Perfect", xp: 120, streak: 4, today_reps: 8,
+        done_blocks: 2, srs_total: 20, srs_due: 5, has_retention: true, retention_pct: 80,
+        total_attempts: 10, mature_count: 3, leech_count: 1, wb_tracked: 2, wb_mastered: 1, wb_due: 1,
+        strands_formatted: "10 min", weakest_strand: "Input comprensible",
+        strands_breakdown: [TutorStrandItem { id: "input", label: "Input comprensible", formatted_time: "2 min", pct: 20 }],
+        recent_errors: [TutorErrorItem { heard: "I want go", better: "I want to go", why_es: "falta to", source: "roleplay" }],
+        exams_taken: 0, has_best_exam: false, best_exam_band: 0.0,
+    }
+    let prompt = build_tutor_system_prompt(snap, "bilingual")
+    assert prompt.contains("B1-T2")
+    assert prompt.contains("I want to go")
+    assert prompt.contains("STRICT GROUNDING RULE")
+    let guide = build_section_guidance("today", "", snap)
+    assert guide.urgent
+    assert guide.action_tab == "practice"
+    let steps = build_global_roadmap_steps(snap)
+    assert steps.len() == 4
+    assert steps[0].id == "srs"
+}
