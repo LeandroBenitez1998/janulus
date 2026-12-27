@@ -1,0 +1,5 @@
+Package {
+    name: "janulus_engine"
+    version: "0.3.0"
+    ffi: Ffi { symbols: ["janulus_generate", "janulus_generate_v2", "janulus_diff", "janulus_srs_next", "janulus_root"] }
+}

@@ -1,0 +1,906 @@
+namespace janulus_engine
+
+// ── Domain enums (exhaustive pattern matching) ────────────────────────────────
+
+pub enum Polarity {
+    Aff,
+    Neg,
+    Q,
+}
+
+pub enum Grade {
+    Again,
+    Good,
+    Easy,
+}
+
+pub enum CardStatus {
+    New,
+    Learning,
+    Known,
+}
+
+pub fn parse_polarity(raw: str) -> Polarity {
+    if raw == "neg" {
+        Polarity.Neg
+    } else if raw == "q" {
+        Polarity.Q
+    } else {
+        Polarity.Aff
+    }
+}
+
+pub fn polarity_code(p: Polarity) -> str {
+    match p {
+        .Aff => "aff",
+        .Neg => "neg",
+        .Q => "q",
+    }
+}
+
+pub fn parse_grade(raw: str) -> Grade {
+    if raw == "again" {
+        Grade.Again
+    } else if raw == "easy" {
+        Grade.Easy
+    } else {
+        Grade.Good
+    }
+}
+
+pub fn status_code(s: CardStatus) -> str {
+    match s {
+        .New => "new",
+        .Learning => "learning",
+        .Known => "known",
+    }
+}
+
+// ── Matrix v1 model (backwards compatible) ────────────────────────────────────
+
+@derive(std.Json)
+pub struct Subject {
+    pub text: str
+    pub es: str
+    pub third: bool
+}
+
+@derive(std.Json)
+pub struct Modal {
+    pub text: str
+    pub third: str
+    pub es: str
+}
+
+@derive(std.Json)
+pub struct Action {
+    pub text: str
+    pub es: str
+}
+
+@derive(std.Json)
+pub struct Matrix {
+    pub subjects: Vec<Subject>
+    pub modals: Vec<Modal>
+    pub actions: Vec<Action>
+}
+
+@derive(std.Json)
+pub struct Phrase {
+    pub id: str
+    pub text: str
+    pub es: str
+    pub s: u64
+    pub m: u64
+    pub a: u64
+}
+
+@derive(std.Json)
+pub struct Plan {
+    pub phrases: Vec<Phrase>
+    pub count: u64
+}
+
+// ── Matrix v2 model (person agreement, polarity, tense, topic, truncation) ────
+
+@derive(std.Json)
+pub struct SubjectV2 {
+    pub text: str
+    pub es: str
+    pub first: bool
+    pub third: bool
+}
+
+@derive(std.Json)
+pub struct PatternV2 {
+    pub text: str
+    pub first: str
+    pub third: str
+    pub neg: str
+    pub neg_first: str
+    pub neg_third: str
+    pub q_aux: str
+    pub q_aux_first: str
+    pub q_aux_third: str
+    pub q_verb: str
+    pub es: str
+    pub level: str
+    pub tense: str
+    pub topic_id: str
+}
+
+@derive(std.Json)
+pub struct MatrixV2 {
+    pub subjects: Vec<SubjectV2>
+    pub patterns: Vec<PatternV2>
+    pub actions: Vec<Action>
+    pub polarities: Vec<str>
+}
+
+@derive(std.Json)
+pub struct PhraseV2 {
+    pub id: str
+    pub text: str
+    pub es: str
+    pub s: u64
+    pub p: u64
+    pub a: u64
+    pub polarity: str
+    pub level: str
+    pub tense: str
+    pub topic_id: str
+    pub s_text: str
+    pub m_text: str
+    pub a_text: str
+}
+
+@derive(std.Json)
+pub struct PlanV2 {
+    pub phrases: Vec<PhraseV2>
+    pub count: u64
+    pub total_possible: u64
+    pub truncated: bool
+}
+
+@derive(std.Json)
+pub struct ApiError {
+    pub error: str
+}
+
+pub const MAX_PHRASES: u64 = 6000
+pub const LEECH_THRESHOLD: u64 = 3
+pub const DAY_MS: f64 = 86400000.0
+pub const TEN_MIN_MS: f64 = 600000.0
+
+pub fn is_blank(s: str) -> bool {
+    let bytes = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Build every non-blank subject x modal x action combination (v1, affirmative only).
+pub fn generate(mat: Matrix) -> Plan {
+    let total = mat.subjects.len() * mat.modals.len() * mat.actions.len()
+    let cap = if total > MAX_PHRASES { MAX_PHRASES } else { total }
+    let phrases = Vec.with_capacity<Phrase>(cap)
+    let made: u64 = 0
+    let i: u64 = 0
+    while i < mat.subjects.len() && made < MAX_PHRASES {
+        let subject = mat.subjects[i]
+        if !is_blank(subject.text) {
+            let j: u64 = 0
+            while j < mat.modals.len() && made < MAX_PHRASES {
+                let modal = mat.modals[j]
+                if !is_blank(modal.text) {
+                    let k: u64 = 0
+                    while k < mat.actions.len() && made < MAX_PHRASES {
+                        let action = mat.actions[k]
+                        if !is_blank(action.text) {
+                            let modal_text = if subject.third { modal.third } else { modal.text }
+                            let id = "${i}-${j}-${k}"
+                            let text = "${subject.text} ${modal_text} ${action.text}"
+                            let es = "${subject.es} · ${modal.es} · ${action.es}"
+                            phrases.push(Phrase { id, text, es, s: i, m: j, a: k })
+                            made += 1
+                        }
+                        k += 1
+                    }
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    Plan { phrases: phrases, count: made }
+}
+
+pub fn pick_person(subject: SubjectV2, base_form: str, first_form: str, third_form: str) -> str {
+    if subject.third {
+        if !is_blank(third_form) { third_form.clone() } else { base_form.clone() }
+    } else if subject.first {
+        if !is_blank(first_form) { first_form.clone() } else { base_form.clone() }
+    } else {
+        base_form.clone()
+    }
+}
+
+/// Build subject x pattern x action x polarity combinations (aff / neg / q),
+/// skipping blank rows and reporting exact truncation status.
+pub fn generate_v2(mat: MatrixV2) -> PlanV2 {
+    let pol_len = mat.polarities.len()
+    let valid_s: u64 = 0
+    let si: u64 = 0
+    while si < mat.subjects.len() {
+        if !is_blank(mat.subjects[si].text) { valid_s += 1 }
+        si += 1
+    }
+    let valid_p: u64 = 0
+    let pj: u64 = 0
+    while pj < mat.patterns.len() {
+        if !is_blank(mat.patterns[pj].text) { valid_p += 1 }
+        pj += 1
+    }
+    let valid_a: u64 = 0
+    let ak: u64 = 0
+    while ak < mat.actions.len() {
+        if !is_blank(mat.actions[ak].text) { valid_a += 1 }
+        ak += 1
+    }
+
+    let total_possible = valid_s * valid_p * valid_a * pol_len
+    let cap = if total_possible > MAX_PHRASES { MAX_PHRASES } else { total_possible }
+    let phrases = Vec.with_capacity<PhraseV2>(cap)
+    let made: u64 = 0
+    let pi: u64 = 0
+    while pi < pol_len && made < MAX_PHRASES {
+        let pol = parse_polarity(mat.polarities[pi])
+        let pol_str = polarity_code(pol)
+        let i: u64 = 0
+        while i < mat.subjects.len() && made < MAX_PHRASES {
+            let subject = mat.subjects[i]
+            if !is_blank(subject.text) {
+                let j: u64 = 0
+                while j < mat.patterns.len() && made < MAX_PHRASES {
+                    let pat = mat.patterns[j]
+                    if !is_blank(pat.text) {
+                        let k: u64 = 0
+                        while k < mat.actions.len() && made < MAX_PHRASES {
+                            let action = mat.actions[k]
+                            if !is_blank(action.text) {
+                                let id = "${pol_str}-${i}-${j}-${k}"
+                                match pol {
+                                    .Neg => {
+                                        let m_text = pick_person(subject, pat.neg, pat.neg_first, pat.neg_third)
+                                        let text = "${subject.text} ${m_text} ${action.text}"
+                                        let es = "${subject.es} · no ${pat.es} · ${action.es}"
+                                        phrases.push(PhraseV2 {
+                                            id,
+                                            text,
+                                            es,
+                                            s: i,
+                                            p: j,
+                                            a: k,
+                                            polarity: pol_str.clone(),
+                                            level: pat.level.clone(),
+                                            tense: pat.tense.clone(),
+                                            topic_id: pat.topic_id.clone(),
+                                            s_text: subject.text.clone(),
+                                            m_text,
+                                            a_text: action.text.clone(),
+                                        })
+                                    },
+                                    .Q => {
+                                        let aux = pick_person(subject, pat.q_aux, pat.q_aux_first, pat.q_aux_third)
+                                        let text = if is_blank(pat.q_verb) {
+                                            "${aux} ${subject.text} ${action.text}?"
+                                        } else {
+                                            "${aux} ${subject.text} ${pat.q_verb} ${action.text}?"
+                                        }
+                                        let es = "¿${subject.es} · ${pat.es} · ${action.es}?"
+                                        let m_text = if is_blank(pat.q_verb) { aux } else { "${aux} … ${pat.q_verb}" }
+                                        phrases.push(PhraseV2 {
+                                            id,
+                                            text,
+                                            es,
+                                            s: i,
+                                            p: j,
+                                            a: k,
+                                            polarity: pol_str.clone(),
+                                            level: pat.level.clone(),
+                                            tense: pat.tense.clone(),
+                                            topic_id: pat.topic_id.clone(),
+                                            s_text: subject.text.clone(),
+                                            m_text,
+                                            a_text: action.text.clone(),
+                                        })
+                                    },
+                                    .Aff => {
+                                        let m_text = pick_person(subject, pat.text, pat.first, pat.third)
+                                        let text = "${subject.text} ${m_text} ${action.text}"
+                                        let es = "${subject.es} · ${pat.es} · ${action.es}"
+                                        phrases.push(PhraseV2 {
+                                            id,
+                                            text,
+                                            es,
+                                            s: i,
+                                            p: j,
+                                            a: k,
+                                            polarity: pol_str.clone(),
+                                            level: pat.level.clone(),
+                                            tense: pat.tense.clone(),
+                                            topic_id: pat.topic_id.clone(),
+                                            s_text: subject.text.clone(),
+                                            m_text,
+                                            a_text: action.text.clone(),
+                                        })
+                                    },
+                                }
+                                made += 1
+                            }
+                            k += 1
+                        }
+                    }
+                    j += 1
+                }
+            }
+            i += 1
+        }
+        pi += 1
+    }
+    PlanV2 {
+        phrases: phrases,
+        count: made,
+        total_possible,
+        truncated: total_possible > MAX_PHRASES,
+    }
+}
+
+// ── Word-level LCS dictation / active-recall diff ─────────────────────────────
+
+@derive(std.Json)
+pub struct DiffRequest {
+    pub attempt: str
+    pub target: str
+}
+
+@derive(std.Json)
+pub struct DiffToken {
+    pub word: str
+    pub status: str
+}
+
+@derive(std.Json)
+pub struct DiffResult {
+    pub exact: bool
+    pub accuracy: u64
+    pub matched: u64
+    pub target_len: u64
+    pub missed: Vec<str>
+    pub tokens: Vec<DiffToken>
+}
+
+pub fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+pub fn is_word_byte(b: u8) -> bool {
+    let lo = ascii_lower_byte(b)
+    (lo >= 97u8 && lo <= 122u8) || (lo >= 48u8 && lo <= 57u8) || b == 39u8
+}
+
+@derive(std.Json)
+pub struct WordPair {
+    pub raw: str
+    pub norm: str
+}
+
+/// Splits text into raw + normalized lowercase words for exact English diffs.
+/// Normalizes UTF-8 right/left single quotes (U+2019 / U+2018) to ASCII '.
+pub fn tokenize_words(input: str) -> Vec<WordPair> {
+    let src = std.bytes.of_str(input)
+    let out = Vec.with_capacity<WordPair>(16)
+    let raw_buf = std.bytes.Bytes.with_capacity(16)
+    let norm_buf = std.bytes.Bytes.with_capacity(16)
+    let n = src.len()
+    let i: u64 = 0
+    while i < n {
+        let b = src[i]
+        // UTF-8 curly apostrophe: E2 80 99 or E2 80 98
+        if b == 0xe2u8 && i + 2 < n && src[i + 1] == 0x80u8 && (src[i + 2] == 0x99u8 || src[i + 2] == 0x98u8) {
+            if norm_buf.len() > 0 {
+                raw_buf.push_byte(39u8)
+                norm_buf.push_byte(39u8)
+            }
+            i += 3
+            continue
+        }
+        if is_word_byte(b) {
+            if b == 39u8 && norm_buf.len() == 0 {
+                i += 1
+                continue
+            }
+            raw_buf.push_byte(b)
+            norm_buf.push_byte(ascii_lower_byte(b))
+        } else if norm_buf.len() > 0 {
+            if norm_buf.byte(norm_buf.len() - 1) == 39u8 {
+                raw_buf.truncate(raw_buf.len() - 1)
+                norm_buf.truncate(norm_buf.len() - 1)
+            }
+            if norm_buf.len() > 0 {
+                out.push(WordPair {
+                    raw: raw_buf.into_str_lossy(),
+                    norm: norm_buf.into_str_lossy(),
+                })
+                raw_buf = std.bytes.Bytes.with_capacity(16)
+                norm_buf = std.bytes.Bytes.with_capacity(16)
+            }
+        }
+        i += 1
+    }
+    if norm_buf.len() > 0 && norm_buf.byte(norm_buf.len() - 1) == 39u8 {
+        raw_buf.truncate(raw_buf.len() - 1)
+        norm_buf.truncate(norm_buf.len() - 1)
+    }
+    if norm_buf.len() > 0 {
+        out.push(WordPair {
+            raw: raw_buf.into_str_lossy(),
+            norm: norm_buf.into_str_lossy(),
+        })
+    }
+    out
+}
+
+pub fn diff_words(attempt: str, target: str) -> DiffResult
+    ensures { r => r.accuracy <= 100 && r.matched <= r.target_len }
+{
+    let t = tokenize_words(target)
+    let a = tokenize_words(attempt)
+    let m = t.len()
+    let n = a.len()
+
+    // Suffix LCS DP table of size (m + 1) * (n + 1), matching JS tie-break order.
+    let cols = n + 1
+    let dp_len = (m + 1) * cols
+    let dp = Vec.with_capacity<u64>(dp_len)
+    let z: u64 = 0
+    while z < dp_len {
+        dp.push(0)
+        z += 1
+    }
+
+    let r = m
+    while r > 0 {
+        r -= 1
+        let c = n
+        while c > 0 {
+            c -= 1
+            let idx = r * cols + c
+            if t[r].norm == a[c].norm {
+                dp[idx] = dp[(r + 1) * cols + (c + 1)] + 1
+            } else {
+                let down = dp[(r + 1) * cols + c]
+                let right = dp[r * cols + (c + 1)]
+                dp[idx] = if down >= right { down } else { right }
+            }
+        }
+    }
+
+    let tokens = Vec.with_capacity<DiffToken>(m + n)
+    let missed = Vec.with_capacity<str>(m)
+    let i: u64 = 0
+    let j: u64 = 0
+    let matched: u64 = 0
+    while i < m && j < n {
+        if t[i].norm == a[j].norm {
+            tokens.push(DiffToken { word: t[i].raw.clone(), status: "ok" })
+            matched += 1
+            i += 1
+            j += 1
+        } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+            tokens.push(DiffToken { word: t[i].raw.clone(), status: "missing" })
+            missed.push(t[i].raw.clone())
+            i += 1
+        } else {
+            tokens.push(DiffToken { word: a[j].raw.clone(), status: "extra" })
+            j += 1
+        }
+    }
+    while i < m {
+        tokens.push(DiffToken { word: t[i].raw.clone(), status: "missing" })
+        missed.push(t[i].raw.clone())
+        i += 1
+    }
+    while j < n {
+        tokens.push(DiffToken { word: a[j].raw.clone(), status: "extra" })
+        j += 1
+    }
+
+    let accuracy: u64 = if m == 0 {
+        0
+    } else {
+        (matched * 100 + m / 2) / m
+    }
+    let exact = m > 0 && matched == m && n == m
+
+    DiffResult { exact, accuracy, matched, target_len: m, missed, tokens }
+}
+
+// ── SM-2 Spaced Repetition Scheduler with spacing-effect overdue bonus ────────
+
+@derive(std.Json)
+pub struct SrsScheduleRequest {
+    pub reps: u64
+    pub lapses: u64
+    pub interval_days: u64
+    pub ease: f64
+    pub due_at: f64
+    pub now_ms: f64
+    pub grade: str
+}
+
+@derive(std.Json)
+pub struct SrsScheduleResult {
+    pub status: str
+    pub reps: u64
+    pub lapses: u64
+    pub interval_days: u64
+    pub ease: f64
+    pub due_at: f64
+    pub is_success: bool
+    pub is_leech: bool
+}
+
+pub fn round_u64(v: f64) -> u64 {
+    if v <= 0.0 {
+        0
+    } else {
+        (v + 0.5).to_u64()
+    }
+}
+
+pub fn compute_srs_next(req: SrsScheduleRequest) -> SrsScheduleResult
+    ensures { r => r.ease >= 1.3 }
+{
+    let g = parse_grade(req.grade)
+    let base_ease = if req.ease >= 1.3 { req.ease } else { 2.5 }
+    let overdue_days: f64 = if req.due_at > 0.0 && req.now_ms > req.due_at {
+        (req.now_ms - req.due_at) / DAY_MS
+    } else { 0.0 }
+    let overdue_bonus: f64 = if req.interval_days >= 1 && overdue_days >= req.interval_days.to_f64() * 0.25 {
+        let half = overdue_days * 0.5
+        let cap = req.interval_days.to_f64()
+        if half > cap { cap } else { half }
+    } else { 0.0 }
+
+    match g {
+        .Again => {
+            let next_lapses = req.lapses + 1
+            let lowered = base_ease - 0.2
+            let next_ease = if lowered < 1.3 { 1.3 } else { lowered }
+            SrsScheduleResult {
+                status: status_code(CardStatus.Learning),
+                reps: 0,
+                lapses: next_lapses,
+                interval_days: 0,
+                ease: next_ease,
+                due_at: req.now_ms + TEN_MIN_MS,
+                is_success: false,
+                is_leech: next_lapses >= LEECH_THRESHOLD,
+            }
+        },
+        .Good => {
+            let next_reps = req.reps + 1
+            let next_interval: u64 = if next_reps == 1 {
+                1
+            } else if next_reps == 2 {
+                3
+            } else {
+                let grown = round_u64((req.interval_days.to_f64() + overdue_bonus) * base_ease)
+                if grown < 3 { 3 } else { grown }
+            }
+            let st = if next_reps >= 2 { CardStatus.Known } else { CardStatus.Learning }
+            SrsScheduleResult {
+                status: status_code(st),
+                reps: next_reps,
+                lapses: req.lapses,
+                interval_days: next_interval,
+                ease: base_ease,
+                due_at: req.now_ms + next_interval.to_f64() * DAY_MS,
+                is_success: true,
+                is_leech: req.lapses >= LEECH_THRESHOLD,
+            }
+        },
+        .Easy => {
+            let next_reps = req.reps + 1
+            let next_ease = base_ease + 0.15
+            let next_interval: u64 = if next_reps == 1 {
+                2
+            } else if next_reps == 2 {
+                4
+            } else {
+                let grown = round_u64((req.interval_days.to_f64() + overdue_bonus) * next_ease * 1.3)
+                if grown < 4 { 4 } else { grown }
+            }
+            let st = if next_reps >= 2 { CardStatus.Known } else { CardStatus.Learning }
+            SrsScheduleResult {
+                status: status_code(st),
+                reps: next_reps,
+                lapses: req.lapses,
+                interval_days: next_interval,
+                ease: next_ease,
+                due_at: req.now_ms + next_interval.to_f64() * DAY_MS,
+                is_success: true,
+                is_leech: req.lapses >= LEECH_THRESHOLD,
+            }
+        },
+    }
+}
+
+// ── JSON encoders & safe WASM ABI ─────────────────────────────────────────────
+
+pub fn error_json(msg: str) -> str {
+    std.json.encode(ApiError { error: msg.clone() })
+}
+
+pub fn write_reply(mut out: [u8], reply: str) -> u32 {
+    let src = std.bytes.of_str(reply)
+    let n = src.len()
+    if n > out.len() {
+        return (n & 0x7fff_ffff).to_u32()
+    }
+    let t: u64 = 0
+    while t < n {
+        out[t] = src[t]
+        t += 1
+    }
+    (n & 0x7fff_ffff).to_u32()
+}
+
+pub fn safe_plan(doc: [u8]) -> str {
+    let decoded: Option<Matrix> = try {
+        Option.Some { value: std.json.decode_bytes<Matrix>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: mat } => std.json.encode(generate(mat)),
+        .None => error_json("invalid matrix json"),
+    }
+}
+
+pub fn safe_plan_v2(doc: [u8]) -> str {
+    let decoded: Option<MatrixV2> = try {
+        Option.Some { value: std.json.decode_bytes<MatrixV2>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: mat } => std.json.encode(generate_v2(mat)),
+        .None => error_json("invalid matrix v2 json"),
+    }
+}
+
+pub fn safe_diff(doc: [u8]) -> str {
+    let decoded: Option<DiffRequest> = try {
+        Option.Some { value: std.json.decode_bytes<DiffRequest>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => std.json.encode(diff_words(req.attempt, req.target)),
+        .None => error_json("invalid diff json"),
+    }
+}
+
+pub fn safe_srs_next(doc: [u8]) -> str {
+    let decoded: Option<SrsScheduleRequest> = try {
+        Option.Some { value: std.json.decode_bytes<SrsScheduleRequest>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => std.json.encode(compute_srs_next(req)),
+        .None => error_json("invalid srs schedule json"),
+    }
+}
+
+@export("janulus_generate")
+pub fn janulus_generate(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_plan(input))
+}
+
+@export("janulus_generate_v2")
+pub fn janulus_generate_v2(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_plan_v2(input))
+}
+
+@export("janulus_diff")
+pub fn janulus_diff(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_diff(input))
+}
+
+@export("janulus_srs_next")
+pub fn janulus_srs_next(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_srs_next(input))
+}
+
+@export("janulus_root")
+pub fn janulus_root(flag: u32) -> u32 {
+    if flag == 0x4a4e_4c53 {
+        let one: [u8; 1] = [0u8]
+        let _ = safe_plan(one)
+        let _ = safe_plan_v2(one)
+        let _ = safe_diff(one)
+        let _ = safe_srs_next(one)
+    }
+    0x4a4e_4c53
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+pub fn sample_matrix() -> Matrix {
+    Matrix {
+        subjects: [
+            Subject { text: "I", es: "yo", third: false },
+            Subject { text: "he", es: "\u{00e9}l", third: true },
+        ],
+        modals: [
+            Modal { text: "want to", third: "wants to", es: "querer" },
+            Modal { text: "can", third: "can", es: "poder" },
+        ],
+        actions: [
+            Action { text: "learn English", es: "aprender ingl\u{00e9}s" },
+            Action { text: "drink water", es: "beber agua" },
+        ],
+    }
+}
+
+pub fn sample_matrix_v2() -> MatrixV2 {
+    MatrixV2 {
+        subjects: [
+            SubjectV2 { text: "I", es: "yo", first: true, third: false },
+            SubjectV2 { text: "we", es: "nosotros", first: false, third: false },
+            SubjectV2 { text: "she", es: "ella", first: false, third: true },
+            SubjectV2 { text: "   ", es: "", first: false, third: false },
+        ],
+        patterns: [
+            PatternV2 {
+                text: "want to",
+                first: "want to",
+                third: "wants to",
+                neg: "don't want to",
+                neg_first: "don't want to",
+                neg_third: "doesn't want to",
+                q_aux: "Do",
+                q_aux_first: "Do",
+                q_aux_third: "Does",
+                q_verb: "want to",
+                es: "querer",
+                level: "A1",
+                tense: "present_simple",
+                topic_id: "A1-T3",
+            },
+            PatternV2 {
+                text: "are going to",
+                first: "am going to",
+                third: "is going to",
+                neg: "aren't going to",
+                neg_first: "am not going to",
+                neg_third: "isn't going to",
+                q_aux: "Are",
+                q_aux_first: "Am",
+                q_aux_third: "Is",
+                q_verb: "going to",
+                es: "ir a",
+                level: "A2",
+                tense: "going_to",
+                topic_id: "A2-T2",
+            },
+            PatternV2 {
+                text: "can",
+                first: "can",
+                third: "can",
+                neg: "can't",
+                neg_first: "can't",
+                neg_third: "can't",
+                q_aux: "Can",
+                q_aux_first: "Can",
+                q_aux_third: "Can",
+                q_verb: "",
+                es: "poder",
+                level: "A1",
+                tense: "modal_can",
+                topic_id: "A1-T6",
+            },
+        ],
+        actions: [
+            Action { text: "learn English", es: "aprender ingl\u{00e9}s" },
+        ],
+        polarities: ["aff", "neg", "q"],
+    }
+}
+
+test "generate builds subject x modal x action combinations" {
+    let plan = generate(sample_matrix())
+    assert plan.count == 8
+    assert plan.phrases.len() == 8
+    assert plan.phrases[0].text == "I want to learn English"
+    assert plan.phrases[4].text == "he wants to learn English"
+}
+
+test "generate_v2 skips blank rows, handles polarities, and reports truncation" {
+    let plan = generate_v2(sample_matrix_v2())
+    assert plan.count == 27
+    assert plan.total_possible == 27
+    assert !plan.truncated
+    assert plan.phrases[15].text == "she doesn't want to learn English"
+    assert plan.phrases[15].es == "ella · no querer · aprender inglés"
+    assert plan.phrases[24].text == "Does she want to learn English?"
+    assert plan.phrases[24].es == "¿ella · querer · aprender inglés?"
+}
+
+test "diff_words runs LCS accurately with punctuation and curly apostrophes" {
+    let exact = diff_words("She doesn\u{2019}t want to go.", "she doesn't want to go")
+    assert exact.exact
+    assert exact.accuracy == 100
+    assert exact.missed.len() == 0
+
+    let partial = diff_words("She want go home", "She wants to go home")
+    assert !partial.exact
+    assert partial.matched == 3
+    assert partial.missed.len() == 2
+    assert partial.missed[0] == "wants"
+    assert partial.missed[1] == "to"
+}
+
+test "compute_srs_next implements SM-2 invariants, leeches, and overdue bonus" {
+    let now: f64 = 1700000000000.0
+    let r1 = compute_srs_next(SrsScheduleRequest {
+        reps: 0, lapses: 0, interval_days: 0, ease: 2.5, due_at: 0.0, now_ms: now, grade: "good",
+    })
+    assert r1.status == "learning"
+    assert r1.interval_days == 1
+    assert r1.is_success
+
+    let r2 = compute_srs_next(SrsScheduleRequest {
+        reps: 1, lapses: 0, interval_days: 1, ease: 2.5, due_at: now + DAY_MS, now_ms: now + DAY_MS, grade: "good",
+    })
+    assert r2.status == "known"
+    assert r2.interval_days == 3
+
+    let f3 = compute_srs_next(SrsScheduleRequest {
+        reps: 2, lapses: 2, interval_days: 3, ease: 1.35, due_at: now, now_ms: now, grade: "again",
+    })
+    assert f3.ease == 1.3
+    assert f3.lapses == 3
+    assert f3.is_leech
+    assert f3.interval_days == 0
+}
+
+test "error_json escapes quotes safely and invalid inputs fail cleanly" {
+    let err = error_json("bad \"input\"")
+    assert err.contains("\\\"input\\\"")
+    let bad: [u8; 3] = [123u8, 125u8, 33u8]
+    assert safe_plan_v2(bad).contains("error")
+    assert safe_diff(bad).contains("error")
+    assert safe_srs_next(bad).contains("error")
+}
+
+test "write_reply copies when it fits and reports needed size otherwise" {
+    let out: [u8; 4] = [0u8, 0u8, 0u8, 0u8]
+    let needed = write_reply(mut out, "hello")
+    assert needed == 5
+    assert out[0] == 0u8
+    let out2: [u8; 16] = [0u8; 16]
+    let written = write_reply(mut out2, "hello")
+    assert written == 5
+    assert out2[0] == 'h'
+    assert out2[4] == 'o'
+}
