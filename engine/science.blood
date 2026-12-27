@@ -1,0 +1,416 @@
+namespace janulus_engine
+
+// ── SLA Science Engine (L1 traps, cloze builder, topic mastery, placement) ────
+
+@derive(std.Json)
+pub struct L1TrapOut {
+    pub found: bool
+    pub title: str
+    pub tip: str
+}
+
+@derive(std.Json)
+pub struct ClozePart {
+    pub text: str
+    pub blank: bool
+}
+
+@derive(std.Json)
+pub struct ClozePromptOut {
+    pub is_question: bool
+    pub parts: Vec<ClozePart>
+    pub answer: str
+    pub accepted_answers: Vec<str>
+    pub hint: str
+}
+
+@derive(std.Json)
+pub struct ClozePhraseInput {
+    pub text: str
+    pub polarity: str
+    pub s_text: str
+    pub m_text: str
+    pub a_text: str
+}
+
+@derive(std.Json)
+pub struct TopicMasteryEntry {
+    pub topic_id: str
+    pub status: str
+    pub due_at: f64
+}
+
+@derive(std.Json)
+pub struct TopicMasteryOut {
+    pub seen: u64
+    pub mastered: u64
+    pub due: u64
+    pub pct: u64
+}
+
+@derive(std.Json)
+pub struct PlacementItemSpec {
+    pub id: str
+    pub level: str
+    pub focus: str
+    pub why: str
+    pub answer: i64
+    pub picked: i64
+}
+
+@derive(std.Json)
+pub struct LevelScore {
+    pub level: str
+    pub correct: u64
+    pub total: u64
+}
+
+@derive(std.Json)
+pub struct MissedFocus {
+    pub level: str
+    pub focus: str
+    pub why: str
+}
+
+@derive(std.Json)
+pub struct PlacementResultOut {
+    pub recommended: str
+    pub recommended_preset_id: str
+    pub total_correct: u64
+    pub total_items: u64
+    pub pct: u64
+    pub by_level: Vec<LevelScore>
+    pub missed_focus: Vec<MissedFocus>
+}
+
+@derive(std.Json)
+pub struct ScienceReq {
+    pub op: str
+    pub text: str
+    pub phrase: ClozePhraseInput
+    pub topic_id: str
+    pub now_ms: f64
+    pub mastery_entries: Vec<TopicMasteryEntry>
+    pub placement_items: Vec<PlacementItemSpec>
+}
+
+fn has_double_comparative(hay: str) -> bool {
+    let words = tokenize_words(hay)
+    if words.len() < 2 { return false }
+    for i in 0..(words.len() - 1) {
+        if words[i].norm == "more" {
+            let nxt = words[i + 1].norm.clone()
+            if nxt == "faster" || nxt == "slower" || nxt == "bigger" || nxt == "smaller" ||
+               nxt == "taller" || nxt == "shorter" || nxt == "older" || nxt == "younger" ||
+               nxt == "harder" || nxt == "easier" || nxt == "happier" || nxt == "funnier" ||
+               nxt == "earlier" || nxt == "later" || nxt == "higher" || nxt == "lower" ||
+               nxt == "longer" || nxt == "nearer" || nxt == "sooner" || nxt == "smarter" ||
+               nxt == "stronger" || nxt == "weaker" || nxt == "richer" || nxt == "poorer" ||
+               nxt == "cheaper" || nxt == "warmer" || nxt == "cooler" || nxt == "colder" ||
+               nxt == "hotter" || nxt == "brighter" || nxt == "darker" || nxt == "cleaner" ||
+               nxt == "dirtier" || nxt == "safer" || nxt == "louder" || nxt == "quieter" ||
+               nxt == "quicker" || nxt == "simpler" || nxt == "nicer" || nxt == "better" ||
+               nxt == "worse" || nxt == "farther" || nxt == "further" {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn has_does_subject_verb(hay: str) -> bool {
+    let words = tokenize_words(hay)
+    if words.len() < 3 { return false }
+    for i in 0..(words.len() - 2) {
+        if words[i].norm == "does" {
+            let v = words[i + 2].norm.clone()
+            if v == "want" || v == "need" || v == "have" || v == "like" ||
+               v == "prefer" || v == "enjoy" || v == "tend" || v == "seem" {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn has_verb_ing_after(hay: str, lead: str) -> bool {
+    let words = tokenize_words(hay)
+    if words.len() < 2 { return false }
+    for i in 0..(words.len() - 1) {
+        if words[i].norm == lead {
+            let nxt = words[i + 1].norm.clone()
+            if nxt.len() > 3 && nxt.ends_with("ing") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn detect_l1_trap(text: str) -> L1TrapOut {
+    let hay = ascii_lower_str(text)
+    if has_word_phrase(hay, "don't want to") || has_word_phrase(hay, "doesn't want to") ||
+       has_word_phrase(hay, "do not want to") || has_word_phrase(hay, "does not want to") {
+        return L1TrapOut {
+            found: true,
+            title: "Negaci\u{00f3}n con do/does",
+            tip: "El auxiliar lleva la -s en 3.\u{00aa} persona (\"doesn't want\"), nunca el verbo principal.",
+        }
+    }
+    if has_does_subject_verb(hay) {
+        return L1TrapOut {
+            found: true,
+            title: "Pregunta con does",
+            tip: "En preguntas con he/she/it, el verbo vuelve a su forma base (sin -s): \"Does she want\u{2026}?\".",
+        }
+    }
+    if has_word_phrase(hay, "want to") || has_word_phrase(hay, "wants to") {
+        return L1TrapOut {
+            found: true,
+            title: "want to + verbo base",
+            tip: "En ingl\u{00e9}s no se omite \"to\": dec\u{00ed} \"I want to buy\", nunca \"I want buy\".",
+        }
+    }
+    if has_word_phrase(hay, "have to") || has_word_phrase(hay, "has to") {
+        return L1TrapOut {
+            found: true,
+            title: "have to vs must",
+            tip: "\"have to\" expresa necesidad externa; su negaci\u{00f3}n \"don't have to\" significa \"no hace falta\", NO prohibici\u{00f3}n.",
+        }
+    }
+    if has_word_phrase(hay, "used to") {
+        return L1TrapOut {
+            found: true,
+            title: "used to (h\u{00e1}bito pasado)",
+            tip: "No se usa para presente. En negativa/pregunta pierde la -d: \"didn't use to\" / \"Did you use to\u{2026}?\".",
+        }
+    }
+    if has_word_phrase(hay, "going to") {
+        return L1TrapOut {
+            found: true,
+            title: "be going to",
+            tip: "Siempre lleva el verbo \"to be\" (am/is/are). En habla r\u{00e1}pida suena \"gonna\".",
+        }
+    }
+    if has_word_phrase(hay, "would like to") {
+        return L1TrapOut {
+            found: true,
+            title: "would like to (cortes\u{00ed}a)",
+            tip: "Evit\u{00e1} \"I want\" con desconocidos: \"I'd like to\u{2026}\" suena natural y educado.",
+        }
+    }
+    if has_word_phrase(hay, "should have") || has_word_phrase(hay, "would have") ||
+       has_word_phrase(hay, "could have") || has_word_phrase(hay, "might have") {
+        return L1TrapOut {
+            found: true,
+            title: "Modal + have + participio",
+            tip: "Despu\u{00e9}s de \"have\" va el participio (3.\u{00aa} columna: spotted, gone, done), no el pasado simple.",
+        }
+    }
+    if has_word_phrase(hay, "have already") || has_word_phrase(hay, "has already") ||
+       has_word_phrase(hay, "have just") || has_word_phrase(hay, "has just") {
+        return L1TrapOut {
+            found: true,
+            title: "Presente perfecto \u{2260} pasado",
+            tip: "Con \"already / just / ever / yet\" el ingl\u{00e9}s conecta con el presente; no agregues \"yesterday\" ni fecha exacta.",
+        }
+    }
+    if has_verb_ing_after(hay, "like") || has_verb_ing_after(hay, "enjoy") || has_verb_ing_after(hay, "prefer") {
+        return L1TrapOut {
+            found: true,
+            title: "Verbos + -ing",
+            tip: "Despu\u{00e9}s de enjoy siempre va -ing (\"enjoy reading\"). Evit\u{00e1} el infinitivo literal del espa\u{00f1}ol.",
+        }
+    }
+    if has_double_comparative(hay) {
+        return L1TrapOut {
+            found: true,
+            title: "Sin doble comparativo",
+            tip: "En ingl\u{00e9}s no se dice \"more faster\": eleg\u{00ed} \"-er\" o \"more\", nunca ambos.",
+        }
+    }
+    if has_verb_ing_after(hay, "was") || has_verb_ing_after(hay, "were") {
+        return L1TrapOut {
+            found: true,
+            title: "Pasado continuo (escena)",
+            tip: "Usalo para la acci\u{00f3}n en curso cuando otra la interrumpe en pasado simple.",
+        }
+    }
+    L1TrapOut { found: false, title: "", tip: "" }
+}
+
+pub fn build_cloze_prompt(p: ClozePhraseInput) -> ClozePromptOut {
+    if p.text.is_empty() {
+        return ClozePromptOut { is_question: false, parts: [], answer: "", accepted_answers: [], hint: "" }
+    }
+    if p.polarity == "q" {
+        let m_parts = p.m_text.split(" \u{2026} ")
+        let aux = if m_parts.len() > 0 { m_parts[0].clone() } else { "" }
+        let verb = if m_parts.len() > 1 { m_parts[1].clone() } else { "" }
+        let full_ans = if !verb.is_empty() { "$aux ${p.s_text} $verb" } else { "$aux ${p.s_text}" }
+        let parts: Vec<ClozePart> = [
+            ClozePart { text: "___", blank: true },
+            ClozePart { text: p.s_text.clone(), blank: false },
+        ]
+        if !verb.is_empty() {
+            parts.push(ClozePart { text: "___", blank: true })
+        }
+        parts.push(ClozePart { text: "${p.a_text}?", blank: false })
+        let accepted: Vec<str> = if !verb.is_empty() {
+            [full_ans, "$aux $verb"]
+        } else {
+            [aux.clone(), full_ans]
+        }
+        let ans = if !verb.is_empty() { "$aux \u{2026} $verb" } else { aux }
+        return ClozePromptOut {
+            is_question: true,
+            parts: parts,
+            answer: ans,
+            accepted_answers: accepted,
+            hint: "Complet\u{00e1} auxiliar/patr\u{00f3}n de pregunta",
+        }
+    }
+    let hint = if p.polarity == "neg" {
+        "Complet\u{00e1} la forma negativa"
+    } else {
+        "Complet\u{00e1} el verbo/modal conjugado"
+    }
+    ClozePromptOut {
+        is_question: false,
+        parts: [
+            ClozePart { text: p.s_text.clone(), blank: false },
+            ClozePart { text: "___", blank: true },
+            ClozePart { text: "${p.a_text}.", blank: false },
+        ],
+        answer: p.m_text.clone(),
+        accepted_answers: [p.m_text.clone()],
+        hint: hint,
+    }
+}
+
+pub fn compute_topic_mastery(topic_id: str, entries: [TopicMasteryEntry], now_ms: f64) -> TopicMasteryOut {
+    let seen: u64 = 0
+    let mastered: u64 = 0
+    let due: u64 = 0
+    for e in entries {
+        if e.topic_id != topic_id || e.topic_id.is_empty() { continue }
+        seen += 1
+        if e.status == "known" { mastered += 1 }
+        if e.status != "new" && e.due_at <= now_ms { due += 1 }
+    }
+    let pct = if seen > 0 { round_u64((mastered.to_f64() / seen.to_f64()) * 100.0) } else { 0 }
+    TopicMasteryOut { seen: seen, mastered: mastered, due: due, pct: pct }
+}
+
+fn preset_for_level(lv: str) -> str {
+    if lv == "A1" { return "present-simple" }
+    if lv == "A2" { return "past-simple" }
+    if lv == "B1" { return "present-perfect" }
+    if lv == "B2" { return "conditionals" }
+    "conditionals-c1"
+}
+
+pub fn score_placement(items: [PlacementItemSpec]) -> PlacementResultOut {
+    let levels: [str; 5] = ["A1", "A2", "B1", "B2", "C1"]
+    let correct: [u64; 5] = [0, 0, 0, 0, 0]
+    let totals: [u64; 5] = [0, 0, 0, 0, 0]
+    let missed: Vec<MissedFocus> = []
+    let total_correct: u64 = 0
+    for it in items {
+        let li: u64 = 0
+        for k in 0..5u64 {
+            if levels[k] == it.level { li = k }
+        }
+        totals[li] += 1
+        if it.picked == it.answer {
+            correct[li] += 1
+            total_correct += 1
+        } else {
+            missed.push(MissedFocus { level: it.level.clone(), focus: it.focus.clone(), why: it.why.clone() })
+        }
+    }
+    let recommended = "C1"
+    for k in 0..5u64 {
+        if correct[k] < 2 {
+            recommended = levels[k].clone()
+            break
+        }
+    }
+    let by_level: Vec<LevelScore> = []
+    for k in 0..5u64 {
+        by_level.push(LevelScore { level: levels[k].clone(), correct: correct[k], total: totals[k] })
+    }
+    let total_items = items.len()
+    let pct = if total_items > 0 { round_u64((total_correct.to_f64() / total_items.to_f64()) * 100.0) } else { 0 }
+    PlacementResultOut {
+        recommended: recommended.clone(),
+        recommended_preset_id: preset_for_level(recommended),
+        total_correct: total_correct,
+        total_items: total_items,
+        pct: pct,
+        by_level: by_level,
+        missed_focus: missed,
+    }
+}
+
+pub fn safe_science(doc: [u8]) -> str {
+    let decoded: Option<ScienceReq> = try {
+        Option.Some { value: std.json.decode_bytes<ScienceReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "l1_trap" {
+                std.json.encode(detect_l1_trap(req.text))
+            } else if req.op == "cloze" {
+                std.json.encode(build_cloze_prompt(req.phrase))
+            } else if req.op == "mastery" {
+                std.json.encode(compute_topic_mastery(req.topic_id, req.mastery_entries, req.now_ms))
+            } else if req.op == "placement" {
+                std.json.encode(score_placement(req.placement_items))
+            } else {
+                error_json("operaci\u{00f3}n de science desconocida")
+            }
+        }
+        .None => error_json("JSON de science inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_science")
+pub fn janulus_science(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_science(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "science detect_l1_trap avoids false positive on drink more water" {
+    assert !detect_l1_trap("I want to drink more water").title.contains("doble comparativo")
+    assert detect_l1_trap("It is more faster than before").title.contains("doble comparativo")
+    assert detect_l1_trap("She doesn't want to go").title.contains("Negaci")
+    assert detect_l1_trap("Does she want to go?").title.contains("Pregunta con does")
+}
+
+test "science build_cloze_prompt masks aff and question patterns cleanly" {
+    let aff = build_cloze_prompt(ClozePhraseInput {
+        text: "She wants to learn English.",
+        polarity: "aff",
+        s_text: "She",
+        m_text: "wants to",
+        a_text: "learn English",
+    })
+    assert !aff.is_question
+    assert aff.answer == "wants to"
+    assert aff.parts.len() == 3
+
+    let q = build_cloze_prompt(ClozePhraseInput {
+        text: "Does she want to learn English?",
+        polarity: "q",
+        s_text: "she",
+        m_text: "Does \u{2026} want to",
+        a_text: "learn English",
+    })
+    assert q.is_question
+    assert q.parts.len() == 4
+    assert q.accepted_answers[0] == "Does she want to"
+}

@@ -1,5 +1,12 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import { filterNaturalVoices, isNoveltyVoice, pickBestVoice } from './voices.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 const SAMPLE_VOICES = [
   { name: 'Albert', lang: 'en-US', voiceURI: 'albert' },

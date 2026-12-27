@@ -743,6 +743,10 @@ pub fn janulus_root(flag: u32) -> u32 {
         let _ = safe_coach(one)
         let _ = safe_game(one)
         let _ = safe_srs_util(one)
+        let _ = safe_listening(one)
+        let _ = safe_voices(one)
+        let _ = safe_science(one)
+        let _ = safe_exams(one)
     }
     0x4a4e_4c53
 }

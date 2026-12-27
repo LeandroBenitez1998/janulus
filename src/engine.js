@@ -15,10 +15,14 @@ function validateExports(exports) {
     !exports.janulus_coach ||
     !exports.janulus_game ||
     !exports.janulus_srs ||
+    !exports.janulus_listening ||
+    !exports.janulus_voices ||
+    !exports.janulus_science ||
+    !exports.janulus_exams ||
     !exports.blood_alloc ||
     !exports.blood_free
   ) {
-    throw new Error('El módulo Blood no expone la ABI v0.4 esperada')
+    throw new Error('El módulo Blood no expone la ABI v0.5 esperada')
   }
   return exports
 }

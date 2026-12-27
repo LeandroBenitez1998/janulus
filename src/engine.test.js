@@ -54,6 +54,10 @@ describe('Blood 0.0.25 WASM engine v0.3.0 parity', () => {
     expect(typeof e.janulus_coach).toBe('function')
     expect(typeof e.janulus_game).toBe('function')
     expect(typeof e.janulus_srs).toBe('function')
+    expect(typeof e.janulus_listening).toBe('function')
+    expect(typeof e.janulus_voices).toBe('function')
+    expect(typeof e.janulus_science).toBe('function')
+    expect(typeof e.janulus_exams).toBe('function')
 
     const plan = callWasm(e, 'janulus_generate_v2', {
       subjects: [

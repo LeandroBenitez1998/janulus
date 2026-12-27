@@ -1,100 +1,60 @@
-const NOVELTY_VOICES = new Set([
-  'albert',
-  'bad news',
-  'bahh',
-  'bells',
-  'boing',
-  'bubbles',
-  'buenas noticias',
-  'cellos',
-  'deranged',
-  'fred',
-  'good news',
-  'grandma',
-  'grandpa',
-  'hysterical',
-  'jester',
-  'junior',
-  'kathy',
-  'organ',
-  'pipe organ',
-  'princess',
-  'ralph',
-  'superstar',
-  'trinoids',
-  'whisper',
-  'wobble',
-  'zarvox',
-])
+import { invokeJsonSync } from './engine.js'
 
-const PREFERRED_NAMES = [
-  'samantha',
-  'ava',
-  'allison',
-  'nicky',
-  'daniel',
-  'karen',
-  'moira',
-  'tessa',
-  'serena',
-  'oliver',
-  'aaron',
-  'rishi',
-]
-
-function baseName(voice) {
-  return String(voice?.name || '')
-    .toLowerCase()
-    .replace(/\(.*$/, '')
-    .replace(/\s*(enhanced|premium|compact|natural|neural)\s*/g, '')
-    .trim()
-}
-
-export function isNoveltyVoice(voice) {
-  const raw = String(voice?.name || '').toLowerCase()
-  if (raw.includes('eddy') || raw.includes('flo') || raw.includes('reed') || raw.includes('rocko') || raw.includes('sandy') || raw.includes('shelley')) {
-    return true
+function toVoiceInfo(voice) {
+  return {
+    name: String(voice?.name || ''),
+    lang: String(voice?.lang || ''),
+    voice_uri: String(voice?.voiceURI || ''),
   }
-  return NOVELTY_VOICES.has(baseName(voice))
 }
 
-function voiceScore(voice) {
-  const raw = String(voice?.name || '').toLowerCase()
-  const lang = String(voice?.lang || '').toLowerCase()
-  let score = 0
-
-  if (!lang.startsWith('en')) return -1000
-  if (isNoveltyVoice(voice)) return -500
-
-  if (raw.includes('premium') || raw.includes('siri') || raw.includes('neural')) score += 60
-  else if (raw.includes('enhanced') || raw.includes('natural')) score += 45
-  else if (raw.includes('google')) score += 35
-
-  const base = baseName(voice)
-  const prefIdx = PREFERRED_NAMES.indexOf(base)
-  if (prefIdx !== -1) score += 30 - prefIdx
-
-  if (lang === 'en-us') score += 8
-  else if (lang === 'en-gb') score += 6
-  else if (lang === 'en-au' || lang === 'en-ie') score += 4
-
-  return score
+function baseVoicesReq() {
+  return {
+    op: 'novelty',
+    voice: { name: '', lang: '', voice_uri: '' },
+    voices: [],
+    saved_uri: '',
+  }
 }
 
-/** Returns clean English voices sorted from most natural to least, excluding novelty voices. */
+function buildLookup(allVoices = []) {
+  const byKey = new Map()
+  for (const v of allVoices) {
+    byKey.set(`${v?.voiceURI || ''}::${v?.name || ''}`, v)
+  }
+  return byKey
+}
+
+/** Detects novelty voices via Blood/WASM (`janulus_voices`). */
+export function isNoveltyVoice(voice) {
+  return invokeJsonSync('janulus_voices', {
+    ...baseVoicesReq(),
+    op: 'novelty',
+    voice: toVoiceInfo(voice),
+  }).value
+}
+
+/** Returns clean English voices sorted from most natural to least via Blood/WASM. */
 export function filterNaturalVoices(allVoices = []) {
-  const english = allVoices.filter((v) => String(v?.lang || '').toLowerCase().startsWith('en'))
-  const clean = english.filter((v) => !isNoveltyVoice(v))
-  const list = clean.length ? clean : english
-  return list.slice().sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name))
+  if (!allVoices?.length) return []
+  const lookup = buildLookup(allVoices)
+  const ranked = invokeJsonSync('janulus_voices', {
+    ...baseVoicesReq(),
+    op: 'filter',
+    voices: allVoices.map(toVoiceInfo),
+  }).voices
+  return ranked.map((v) => lookup.get(`${v.voice_uri}::${v.name}`)).filter(Boolean)
 }
 
 export function pickBestVoice(allVoices = [], savedURI = '') {
-  const clean = filterNaturalVoices(allVoices)
-  if (!clean.length) return null
-  if (savedURI) {
-    const saved = clean.find((v) => v.voiceURI === savedURI)
-    if (saved) return saved
-  }
-  return clean[0]
+  if (!allVoices?.length) return null
+  const lookup = buildLookup(allVoices)
+  const res = invokeJsonSync('janulus_voices', {
+    ...baseVoicesReq(),
+    op: 'pick',
+    voices: allVoices.map(toVoiceInfo),
+    saved_uri: String(savedURI || ''),
+  })
+  if (!res.found) return null
+  return lookup.get(`${res.voice.voice_uri}::${res.voice.name}`) || null
 }

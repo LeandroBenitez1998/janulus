@@ -1,0 +1,309 @@
+namespace janulus_engine
+
+// ── Timed IELTS Exam Scoring Engine ───────────────────────────────────────────
+
+@derive(std.Json)
+pub struct ObjectiveItem {
+    pub id: str
+    pub picked: i64
+    pub answer: i64
+}
+
+@derive(std.Json)
+pub struct ObjectiveBreakdown {
+    pub id: str
+    pub ok: bool
+    pub picked: i64
+    pub expected: i64
+}
+
+@derive(std.Json)
+pub struct ObjectiveScoreOut {
+    pub correct: u64
+    pub total: u64
+    pub pct: u64
+    pub band: f64
+    pub breakdown: Vec<ObjectiveBreakdown>
+}
+
+@derive(std.Json)
+pub struct HeuristicRubricOut {
+    pub task_achievement: f64
+    pub coherence: f64
+    pub lexical: f64
+    pub grammar: f64
+    pub band: f64
+    pub word_count: u64
+    pub connector_hits: Vec<str>
+    pub summary_es: str
+}
+
+@derive(std.Json)
+pub struct ExamPassOut {
+    pub overall_band: f64
+    pub meets_overall: bool
+    pub meets_floor: bool
+    pub min_floor: f64
+    pub weak_section: str
+    pub passed: bool
+}
+
+@derive(std.Json)
+pub struct BandOut {
+    pub band: f64
+}
+
+@derive(std.Json)
+pub struct CountOut {
+    pub count: u64
+}
+
+@derive(std.Json)
+pub struct ExamsReq {
+    pub op: str
+    pub text: str
+    pub min_words: u64
+    pub max_words: u64
+    pub items: Vec<ObjectiveItem>
+    pub objective_band: f64
+    pub productive_band: f64
+    pub target_band: f64
+    pub min_section_band: f64
+    pub seconds: f64
+}
+
+pub fn round_half_band(val: f64) -> f64 {
+    let clamped = if val < 2.0 { 2.0 } else if val > 9.0 { 9.0 } else { val }
+    round_u64(clamped * 2.0).to_f64() / 2.0
+}
+
+pub fn count_words(text: str) -> u64 {
+    let count: u64 = 0
+    let in_word = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let ws = b == ' ' || b == '\t' || b == '\n' || b == '\r'
+        if !ws && !in_word {
+            count += 1
+            in_word = true
+        } else if ws {
+            in_word = false
+        }
+    }
+    count
+}
+
+fn count_sentences(text: str) -> u64 {
+    let count: u64 = 0
+    let has_content = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '.' || b == '!' || b == '?' {
+            if has_content { count += 1 }
+            has_content = false
+        } else if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+            has_content = true
+        }
+    }
+    if has_content { count += 1 }
+    count
+}
+
+fn unique_word_ratio(text: str, wc: u64) -> f64 {
+    if wc == 0 { return 0.0 }
+    let seen = Set.new<str>()
+    let words = tokenize_words(text)
+    for w in words {
+        seen.insert(w.norm.clone())
+    }
+    seen.len().to_f64() / wc.to_f64()
+}
+
+pub fn score_objective_section(items: [ObjectiveItem]) -> ObjectiveScoreOut {
+    let correct: u64 = 0
+    let breakdown: Vec<ObjectiveBreakdown> = []
+    for q in items {
+        let ok = q.picked == q.answer
+        if ok { correct += 1 }
+        breakdown.push(ObjectiveBreakdown {
+            id: q.id.clone(),
+            ok: ok,
+            picked: q.picked,
+            expected: q.answer,
+        })
+    }
+    let total = items.len()
+    let pct = if total > 0 { round_u64((correct.to_f64() / total.to_f64()) * 100.0) } else { 0 }
+    let band = round_half_band(2.5 + (pct.to_f64() / 100.0) * 6.0)
+    ObjectiveScoreOut { correct: correct, total: total, pct: pct, band: band, breakdown: breakdown }
+}
+
+fn find_connectors(hay: str) -> Vec<str> {
+    let list: [str; 19] = [
+        "because", "although", "however", "therefore", "moreover",
+        "furthermore", "consequently", "for example", "for instance", "whereas",
+        "while", "instead", "meanwhile", "firstly", "secondly",
+        "finally", "in addition", "nevertheless", "despite",
+    ]
+    let hits: Vec<str> = []
+    for c in list {
+        if hay.contains(c) {
+            hits.push(c.clone())
+        }
+    }
+    hits
+}
+
+pub fn score_text_heuristic(text: str, min_words: u64, max_words: u64) -> HeuristicRubricOut {
+    let trimmed = text.trim()
+    let wc = count_words(trimmed)
+    if wc < 10 {
+        return HeuristicRubricOut {
+            task_achievement: 2.5,
+            coherence: 2.5,
+            lexical: 2.5,
+            grammar: 2.5,
+            band: 2.5,
+            word_count: wc,
+            connector_hits: [],
+            summary_es: "Texto muy breve ($wc palabras). Intent\u{00e1} llegar al menos a $min_words palabras para una evaluaci\u{00f3}n realista.",
+        }
+    }
+    let lower = ascii_lower_str(trimmed)
+    let hits = find_connectors(lower)
+    let hc = hits.len().to_f64()
+    let ratio = unique_word_ratio(trimmed, wc)
+    let sentences = count_sentences(trimmed)
+    let min_f = min_words.to_f64()
+    let max_f = max_words.to_f64()
+    let wc_f = wc.to_f64()
+
+    let len_score: f64 = if wc_f >= min_f && wc_f <= max_f * 1.25 {
+        6.5
+    } else if wc_f >= min_f * 0.7 {
+        5.5
+    } else {
+        4.5
+    }
+    let coh_raw = 4.0 + hc * 0.7 + (if sentences >= 3 { 0.5 } else { 0.0 })
+    let coh_score = if coh_raw < 8.0 { coh_raw } else { 8.0 }
+    let lex_raw = 4.0 + (if ratio > 0.65 { 2.0 } else if ratio > 0.52 { 1.2 } else { 0.6 })
+    let lex_score = if lex_raw < 8.0 { lex_raw } else { 8.0 }
+    let gra_raw = 4.5 + (if sentences >= 4 { 1.0 } else { 0.4 }) + (if hits.len() >= 2 { 0.5 } else { 0.0 })
+    let gra_score = if gra_raw < 7.5 { gra_raw } else { 7.5 }
+    let band = round_half_band((len_score + coh_score + lex_score + gra_score) / 4.0)
+    let hit_count = hits.len()
+
+    HeuristicRubricOut {
+        task_achievement: round_half_band(len_score),
+        coherence: round_half_band(coh_score),
+        lexical: round_half_band(lex_score),
+        grammar: round_half_band(gra_score),
+        band: band,
+        word_count: wc,
+        connector_hits: hits,
+        summary_es: "Evaluaci\u{00f3}n autom\u{00e1}tica local ($wc palabras, $hit_count conectores). Conect\u{00e1} Ollama (recomendado: gemma4/gpt-oss) para correcci\u{00f3}n detallada de gram\u{00e1}tica y estilo.",
+    }
+}
+
+pub fn combine_band(objective_band: f64, productive_band: f64) -> f64 {
+    round_half_band(objective_band * 0.45 + productive_band * 0.55)
+}
+
+pub fn evaluate_exam_pass(objective_band: f64, productive_band: f64, target_band: f64, min_section_band: f64) -> ExamPassOut {
+    let overall = combine_band(objective_band, productive_band)
+    let target = if target_band > 0.0 { target_band } else { 5.0 }
+    let min_achieved = if objective_band < productive_band { objective_band } else { productive_band }
+    let overall_thresh = if target - 0.5 > 3.5 { target - 0.5 } else { 3.5 }
+    let meets_overall = overall >= overall_thresh
+    let meets_floor = min_section_band <= 0.0 || min_achieved >= min_section_band
+    let weak = if objective_band < min_section_band {
+        "Reading & Grammar"
+    } else if productive_band < min_section_band {
+        "Writing & Speaking"
+    } else {
+        ""
+    }
+    ExamPassOut {
+        overall_band: overall,
+        meets_overall: meets_overall,
+        meets_floor: meets_floor,
+        min_floor: min_section_band,
+        weak_section: weak,
+        passed: meets_overall && meets_floor,
+    }
+}
+
+pub fn format_timer(seconds: f64) -> str {
+    let total: u64 = if seconds > 0.0 { seconds.to_u64() } else { 0 }
+    let m = total / 60
+    let r = total % 60
+    let ms = if m < 10 { "0$m" } else { "$m" }
+    let rs = if r < 10 { "0$r" } else { "$r" }
+    "$ms:$rs"
+}
+
+pub fn safe_exams(doc: [u8]) -> str {
+    let decoded: Option<ExamsReq> = try {
+        Option.Some { value: std.json.decode_bytes<ExamsReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "objective" {
+                std.json.encode(score_objective_section(req.items))
+            } else if req.op == "count_words" {
+                std.json.encode(CountOut { count: count_words(req.text) })
+            } else if req.op == "heuristic" {
+                std.json.encode(score_text_heuristic(req.text, req.min_words, req.max_words))
+            } else if req.op == "combine" {
+                std.json.encode(BandOut { band: combine_band(req.objective_band, req.productive_band) })
+            } else if req.op == "pass" {
+                std.json.encode(evaluate_exam_pass(req.objective_band, req.productive_band, req.target_band, req.min_section_band))
+            } else if req.op == "timer" {
+                std.json.encode(StrOut { value: format_timer(req.seconds) })
+            } else {
+                error_json("operaci\u{00f3}n de exams desconocida")
+            }
+        }
+        .None => error_json("JSON de exams inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_exams")
+pub fn janulus_exams(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_exams(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "exams score_objective_section, combine_band, timer, and floor enforcement" {
+    let items: Vec<ObjectiveItem> = [
+        ObjectiveItem { id: "q1", picked: 1, answer: 1 },
+        ObjectiveItem { id: "q2", picked: 0, answer: 0 },
+    ]
+    let obj = score_objective_section(items)
+    assert obj.pct == 100
+    assert obj.band == 8.5
+
+    assert combine_band(7.0, 6.0) == 6.5
+    assert format_timer(725.0) == "12:05"
+    assert format_timer(0.0) == "00:00"
+
+    let fail_floor = evaluate_exam_pass(8.5, 4.0, 6.0, 5.0)
+    assert fail_floor.overall_band == 6.0
+    assert !fail_floor.meets_floor
+    assert !fail_floor.passed
+    assert fail_floor.weak_section == "Writing & Speaking"
+
+    assert evaluate_exam_pass(6.5, 5.5, 6.0, 5.0).passed
+}
+
+test "exams score_text_heuristic rewards length and academic connectors" {
+    assert score_text_heuristic("I like English.", 60, 120).band == 2.5
+    let good = "Working from home has become common because it offers greater flexibility. However, some managers argue that teams communicate less effectively online. For example, quick questions often take longer to answer. Nevertheless, although remote work creates challenges, I believe hybrid schedules provide a balanced solution that improves both productivity and wellbeing."
+    let res = score_text_heuristic(good, 40, 120)
+    assert res.band >= 6.0
+    assert res.connector_hits.len() >= 3
+}

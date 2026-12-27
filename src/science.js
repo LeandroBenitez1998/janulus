@@ -1,4 +1,17 @@
+import { invokeJsonSync } from './engine.js'
 import { diffDictation } from './listening.js'
+
+function baseScienceReq() {
+  return {
+    op: 'l1_trap',
+    text: '',
+    phrase: { text: '', polarity: 'aff', s_text: '', m_text: '', a_text: '' },
+    topic_id: '',
+    now_ms: 0,
+    mastery_entries: [],
+    placement_items: [],
+  }
+}
 
 export const PLACEMENT_KEY = 'janulus.placement.v1'
 
@@ -29,113 +42,39 @@ export const SCIENCE_PILLARS = [
   },
 ]
 
-const L1_TRAPS = [
-  {
-    re: /\b(?:don't|doesn't|do not|does not) want to\b/i,
-    title: 'Negación con do/does',
-    tip: 'El auxiliar lleva la -s en 3.ª persona ("doesn\'t want"), nunca el verbo principal.',
-  },
-  {
-    re: /\bdoes\s+\w+\s+(want|need|have|like|prefer|enjoy|tend|seem)\b/i,
-    title: 'Pregunta con does',
-    tip: 'En preguntas con he/she/it, el verbo vuelve a su forma base (sin -s): "Does she want…?".',
-  },
-  {
-    re: /\bwants? to\b/i,
-    title: 'want to + verbo base',
-    tip: 'En inglés no se omite "to": decí "I want to buy", nunca "I want buy".',
-  },
-  {
-    re: /\bhave to|has to\b/i,
-    title: 'have to vs must',
-    tip: '"have to" expresa necesidad externa; su negación "don\'t have to" significa "no hace falta", NO prohibición.',
-  },
-  {
-    re: /\bused to\b/i,
-    title: 'used to (hábito pasado)',
-    tip: 'No se usa para presente. En negativa/pregunta pierde la -d: "didn\'t use to" / "Did you use to…?".',
-  },
-  {
-    re: /\bgoing to\b/i,
-    title: 'be going to',
-    tip: 'Siempre lleva el verbo "to be" (am/is/are). En habla rápida suena "gonna".',
-  },
-  {
-    re: /\bwould like to\b/i,
-    title: 'would like to (cortesía)',
-    tip: 'Evitá "I want" con desconocidos: "I\'d like to…" suena natural y educado.',
-  },
-  {
-    re: /\bshould have|would have|could have|might have\b/i,
-    title: 'Modal + have + participio',
-    tip: 'Después de "have" va el participio (3.ª columna: spotted, gone, done), no el pasado simple.',
-  },
-  {
-    re: /\bhave already|has already|have just|has just\b/i,
-    title: 'Presente perfecto ≠ pasado',
-    tip: 'Con "already / just / ever / yet" el inglés conecta con el presente; no agregues "yesterday" ni fecha exacta.',
-  },
-  {
-    re: /\blike\s+\w+ing|enjoy\s+\w+ing|prefer\s+\w+ing\b/i,
-    title: 'Verbos + -ing',
-    tip: 'Después de enjoy siempre va -ing ("enjoy reading"). Evitá el infinitivo literal del español.',
-  },
-  {
-    re: /\bmore\s+(?:faster|slower|bigger|smaller|taller|shorter|older|younger|harder|easier|happier|funnier|earlier|later|higher|lower|longer|nearer|sooner|smarter|stronger|weaker|richer|poorer|cheaper|warmer|cooler|colder|hotter|brighter|darker|cleaner|dirtier|safer|louder|quieter|quicker|simpler|nicer|better|worse|farther|further)\b/i,
-    title: 'Sin doble comparativo',
-    tip: 'En inglés no se dice "more faster": elegí "-er" o "more", nunca ambos.',
-  },
-  {
-    re: /\bwas\s+\w+ing|were\s+\w+ing\b/i,
-    title: 'Pasado continuo (escena)',
-    tip: 'Usalo para la acción en curso cuando otra la interrumpe en pasado simple.',
-  },
-]
-
 export function detectL1Trap(text) {
-  const s = String(text || '')
-  for (const trap of L1_TRAPS) {
-    if (trap.re.test(s)) return { title: trap.title, tip: trap.tip }
-  }
-  return null
+  const res = invokeJsonSync('janulus_science', {
+    ...baseScienceReq(),
+    op: 'l1_trap',
+    text: String(text || ''),
+  })
+  return res.found ? { title: res.title, tip: res.tip } : null
 }
 
 /**
- * Builds a Cloze (fill-the-grammar-slot) representation for a Matrix v2 phrase.
- * Masks the grammatical pattern so the learner retrieves tense, auxiliary, or modal agreement.
+ * Builds a Cloze (fill-the-grammar-slot) representation via Blood/WASM (`janulus_science`).
  */
 export function buildClozePrompt(phrase) {
   if (!phrase || !phrase.text) {
     return { parts: [], answer: '', hint: '' }
   }
-  if (phrase.polarity === 'q') {
-    const mParts = String(phrase.m_text || '').split(' … ')
-    const aux = mParts[0] || ''
-    const verb = mParts[1] || ''
-    const answer = verb ? `${aux} ${phrase.s_text} ${verb}` : `${aux} ${phrase.s_text}`
-    return {
-      isQuestion: true,
-      parts: [
-        { text: '___', blank: true },
-        { text: phrase.s_text, blank: false },
-        ...(verb ? [{ text: '___', blank: true }] : []),
-        { text: `${phrase.a_text}?`, blank: false },
-      ],
-      answer: verb ? `${aux} … ${verb}` : aux,
-      acceptedAnswers: verb ? [`${aux} ${phrase.s_text} ${verb}`, `${aux} ${verb}`] : [aux, answer],
-      hint: 'Completá auxiliar/patrón de pregunta',
-    }
-  }
+  const res = invokeJsonSync('janulus_science', {
+    ...baseScienceReq(),
+    op: 'cloze',
+    phrase: {
+      text: String(phrase.text || ''),
+      polarity: String(phrase.polarity || 'aff'),
+      s_text: String(phrase.s_text || ''),
+      m_text: String(phrase.m_text || ''),
+      a_text: String(phrase.a_text || ''),
+    },
+  })
   return {
-    isQuestion: false,
-    parts: [
-      { text: phrase.s_text, blank: false },
-      { text: '___', blank: true },
-      { text: phrase.a_text + '.', blank: false },
-    ],
-    answer: phrase.m_text || '',
-    acceptedAnswers: [phrase.m_text || ''],
-    hint: phrase.polarity === 'neg' ? 'Completá la forma negativa' : 'Completá el verbo/modal conjugado',
+    isQuestion: res.is_question,
+    parts: res.parts,
+    answer: res.answer,
+    acceptedAnswers: res.accepted_answers,
+    hint: res.hint,
   }
 }
 
@@ -161,25 +100,22 @@ export function getRecallVerdict(userInput, targetText) {
   return { empty: false, ...diffDictation(raw, targetText) }
 }
 
-/** Computes real mastery percentage for a curriculum topic based on SRS items linked to it. */
+/** Computes real mastery percentage for a curriculum topic via Blood/WASM. */
 export function computeTopicMastery(topicId, srs = {}) {
-  let seen = 0
-  let mastered = 0
-  let due = 0
-  const now = Date.now()
-  for (const entry of Object.values(srs || {})) {
-    const tid = entry.meta?.topicId
-    if (!tid || tid !== topicId) continue
-    seen += 1
-    if (entry.status === 'known') mastered += 1
-    if (entry.status !== 'new' && (entry.dueAt || 0) <= now) due += 1
-  }
-  return {
-    seen,
-    mastered,
-    due,
-    pct: seen > 0 ? Math.round((mastered / seen) * 100) : 0,
-  }
+  const entries = Object.values(srs || {})
+    .filter((e) => e?.meta?.topicId)
+    .map((e) => ({
+      topic_id: String(e.meta.topicId),
+      status: String(e.status || 'new'),
+      due_at: Number(e.dueAt || 0),
+    }))
+  return invokeJsonSync('janulus_science', {
+    ...baseScienceReq(),
+    op: 'mastery',
+    topic_id: String(topicId || ''),
+    now_ms: Date.now(),
+    mastery_entries: entries,
+  })
 }
 
 /**
@@ -363,52 +299,31 @@ export const PLACEMENT_ITEMS = [
   },
 ]
 
-const LEVEL_PRESET = {
-  A1: 'present-simple',
-  A2: 'past-simple',
-  B1: 'present-perfect',
-  B2: 'conditionals',
-  C1: 'conditionals-c1',
-}
-
 export function scorePlacement(answers = {}) {
-  const levels = ['A1', 'A2', 'B1', 'B2', 'C1']
+  const res = invokeJsonSync('janulus_science', {
+    ...baseScienceReq(),
+    op: 'placement',
+    placement_items: PLACEMENT_ITEMS.map((item) => ({
+      id: item.id,
+      level: item.level,
+      focus: item.focus,
+      why: item.why,
+      answer: item.answer,
+      picked: answers[item.id] === undefined ? -1 : Number(answers[item.id]),
+    })),
+  })
   const byLevel = {}
-  const missedFocus = []
-  let totalCorrect = 0
-
-  for (const lv of levels) {
-    byLevel[lv] = { correct: 0, total: 0 }
+  for (const row of res.by_level) {
+    byLevel[row.level] = { correct: row.correct, total: row.total }
   }
-
-  for (const item of PLACEMENT_ITEMS) {
-    byLevel[item.level].total += 1
-    const picked = answers[item.id]
-    if (picked === item.answer) {
-      byLevel[item.level].correct += 1
-      totalCorrect += 1
-    } else {
-      missedFocus.push({ level: item.level, focus: item.focus, why: item.why })
-    }
-  }
-
-  // Recommend the lowest level where learner hasn't achieved >= 2/3 mastery.
-  let recommended = 'C1'
-  for (const lv of levels) {
-    if (byLevel[lv].correct < 2) {
-      recommended = lv
-      break
-    }
-  }
-
   return {
-    recommended,
-    recommendedPresetId: LEVEL_PRESET[recommended],
-    totalCorrect,
-    totalItems: PLACEMENT_ITEMS.length,
-    pct: Math.round((totalCorrect / PLACEMENT_ITEMS.length) * 100),
+    recommended: res.recommended,
+    recommendedPresetId: res.recommended_preset_id,
+    totalCorrect: res.total_correct,
+    totalItems: res.total_items,
+    pct: res.pct,
     byLevel,
-    missedFocus,
+    missedFocus: res.missed_focus,
     takenAt: Date.now(),
   }
 }

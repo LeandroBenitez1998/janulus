@@ -1,0 +1,211 @@
+namespace janulus_engine
+
+// ── Natural English Voice Selection & Ranking ─────────────────────────────────
+
+@derive(std.Json)
+pub struct VoiceInfo {
+    pub name: str
+    pub lang: str
+    pub voice_uri: str
+}
+
+@derive(std.Json)
+pub struct VoicesReq {
+    pub op: str
+    pub voice: VoiceInfo
+    pub voices: Vec<VoiceInfo>
+    pub saved_uri: str
+}
+
+@derive(std.Json)
+pub struct BoolOut {
+    pub value: bool
+}
+
+@derive(std.Json)
+pub struct VoicesReply {
+    pub voices: Vec<VoiceInfo>
+}
+
+@derive(std.Json)
+pub struct PickVoiceReply {
+    pub found: bool
+    pub voice: VoiceInfo
+}
+
+fn voice_base_name(name: str) -> str {
+    let s = ascii_lower_str(name)
+    let cut: Option<u64> = try {
+        Option.Some { value: s.find("(")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    let head = match cut {
+        .Some { value: idx } => s[0..idx].clone(),
+        .None => s,
+    }
+    let cleaned = head
+        .replace("enhanced", "")
+        .replace("premium", "")
+        .replace("compact", "")
+        .replace("natural", "")
+        .replace("neural", "")
+    cleaned.trim().clone()
+}
+
+pub fn is_novelty_voice(v: VoiceInfo) -> bool {
+    let raw = ascii_lower_str(v.name)
+    if raw.contains("eddy") || raw.contains("flo") || raw.contains("reed") || raw.contains("rocko") || raw.contains("sandy") || raw.contains("shelley") {
+        return true
+    }
+    let base = voice_base_name(v.name)
+    base == "albert" || base == "bad news" || base == "bahh" || base == "bells" ||
+    base == "boing" || base == "bubbles" || base == "buenas noticias" || base == "cellos" ||
+    base == "deranged" || base == "fred" || base == "good news" || base == "grandma" ||
+    base == "grandpa" || base == "hysterical" || base == "jester" || base == "junior" ||
+    base == "kathy" || base == "organ" || base == "pipe organ" || base == "princess" ||
+    base == "ralph" || base == "superstar" || base == "trinoids" || base == "whisper" ||
+    base == "wobble" || base == "zarvox"
+}
+
+fn preferred_bonus(base: str) -> i64 {
+    if base == "samantha" { return 30 }
+    if base == "ava" { return 29 }
+    if base == "allison" { return 28 }
+    if base == "nicky" { return 27 }
+    if base == "daniel" { return 26 }
+    if base == "karen" { return 25 }
+    if base == "moira" { return 24 }
+    if base == "tessa" { return 23 }
+    if base == "serena" { return 22 }
+    if base == "oliver" { return 21 }
+    if base == "aaron" { return 20 }
+    if base == "rishi" { return 19 }
+    0
+}
+
+pub fn voice_score(v: VoiceInfo) -> i64 {
+    let raw = ascii_lower_str(v.name)
+    let lang = ascii_lower_str(v.lang)
+    if !lang.starts_with("en") { return -1000 }
+    if is_novelty_voice(v) { return -500 }
+
+    let score: i64 = 0
+    if raw.contains("premium") || raw.contains("siri") || raw.contains("neural") {
+        score += 60
+    } else if raw.contains("enhanced") || raw.contains("natural") {
+        score += 45
+    } else if raw.contains("google") {
+        score += 35
+    }
+    score += preferred_bonus(voice_base_name(v.name))
+    if lang == "en-us" {
+        score += 8
+    } else if lang == "en-gb" {
+        score += 6
+    } else if lang == "en-au" || lang == "en-ie" {
+        score += 4
+    }
+    score
+}
+
+pub fn filter_natural_voices(all_voices: [VoiceInfo]) -> Vec<VoiceInfo> {
+    let english: Vec<VoiceInfo> = []
+    let clean: Vec<VoiceInfo> = []
+    for v in all_voices {
+        let lang = ascii_lower_str(v.lang)
+        if lang.starts_with("en") {
+            english.push(v.clone())
+            if !is_novelty_voice(v) {
+                clean.push(v.clone())
+            }
+        }
+    }
+    let out = if clean.len() > 0 { clean } else { english }
+    // Selection/insertion sort: voice lists are small (<100 entries).
+    let n = out.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 {
+            let s_prev = voice_score(out[j - 1])
+            let s_cur = voice_score(out[j])
+            let swap = s_cur > s_prev || (s_cur == s_prev && ascii_lower_str(out[j].name) < ascii_lower_str(out[j - 1].name))
+            if !swap { break }
+            let tmp = out[j - 1].clone()
+            out[j - 1] = out[j].clone()
+            out[j] = tmp
+            j -= 1
+        }
+    }
+    out
+}
+
+pub fn pick_best_voice(all_voices: [VoiceInfo], saved_uri: str) -> PickVoiceReply {
+    let clean = filter_natural_voices(all_voices)
+    if clean.len() == 0 {
+        return PickVoiceReply {
+            found: false,
+            voice: VoiceInfo { name: "", lang: "", voice_uri: "" },
+        }
+    }
+    if !saved_uri.is_empty() {
+        for v in clean {
+            if v.voice_uri == saved_uri {
+                return PickVoiceReply { found: true, voice: v.clone() }
+            }
+        }
+    }
+    PickVoiceReply { found: true, voice: clean[0].clone() }
+}
+
+pub fn safe_voices(doc: [u8]) -> str {
+    let decoded: Option<VoicesReq> = try {
+        Option.Some { value: std.json.decode_bytes<VoicesReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "novelty" {
+                std.json.encode(BoolOut { value: is_novelty_voice(req.voice) })
+            } else if req.op == "filter" {
+                std.json.encode(VoicesReply { voices: filter_natural_voices(req.voices) })
+            } else if req.op == "pick" {
+                std.json.encode(pick_best_voice(req.voices, req.saved_uri))
+            } else {
+                error_json("operaci\u{00f3}n de voices desconocida")
+            }
+        }
+        .None => error_json("JSON de voices inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_voices")
+pub fn janulus_voices(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_voices(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "voices filter and pick rank enhanced English voices and skip novelty voices" {
+    let sample: Vec<VoiceInfo> = [
+        VoiceInfo { name: "Albert", lang: "en-US", voice_uri: "albert" },
+        VoiceInfo { name: "Eddy (ingl\u{00e9}s)", lang: "en-GB", voice_uri: "eddy" },
+        VoiceInfo { name: "Daniel", lang: "en-GB", voice_uri: "daniel" },
+        VoiceInfo { name: "Samantha", lang: "en-US", voice_uri: "samantha" },
+        VoiceInfo { name: "Ava (Enhanced)", lang: "en-US", voice_uri: "ava-enh" },
+        VoiceInfo { name: "Karen", lang: "en-AU", voice_uri: "karen" },
+        VoiceInfo { name: "Monica", lang: "es-ES", voice_uri: "monica" },
+    ]
+    assert is_novelty_voice(sample[0])
+    assert is_novelty_voice(sample[1])
+    assert !is_novelty_voice(sample[3])
+    let clean = filter_natural_voices(sample)
+    assert clean.len() == 4
+    assert clean[0].voice_uri == "ava-enh"
+    assert clean[1].voice_uri == "samantha"
+    assert clean[2].voice_uri == "daniel"
+    assert clean[3].voice_uri == "karen"
+    assert pick_best_voice(sample, "albert").voice.voice_uri == "ava-enh"
+    assert pick_best_voice(sample, "daniel").voice.voice_uri == "daniel"
+}

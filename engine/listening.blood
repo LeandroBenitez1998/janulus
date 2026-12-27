@@ -1,0 +1,443 @@
+namespace janulus_engine
+
+// ── Listening Engine (connected speech, transcript parser, YouTube ID, format) ─
+
+@derive(std.Json)
+pub struct ConnectedHit {
+    pub written: str
+    pub spoken: str
+    pub tip: str
+}
+
+@derive(std.Json)
+pub struct CueOut {
+    pub id: str
+    pub has_start: bool
+    pub start: f64
+    pub has_end: bool
+    pub end: f64
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct ListeningReq {
+    pub op: str
+    pub text: str
+    pub attempt: str
+    pub target: str
+    pub url: str
+    pub has_seconds: bool
+    pub seconds: f64
+}
+
+@derive(std.Json)
+pub struct ConnectedReply {
+    pub hits: Vec<ConnectedHit>
+}
+
+@derive(std.Json)
+pub struct CuesReply {
+    pub cues: Vec<CueOut>
+}
+
+@derive(std.Json)
+pub struct OptStrReply {
+    pub found: bool
+    pub value: str
+}
+
+fn is_boundary_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+fn is_yt_id_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+pub fn ascii_lower_str(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let lo = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        buf.push_byte(lo)
+    }
+    buf.into_str_lossy()
+}
+
+// Checks whether lowercase `haystack` contains lowercase `needle` on ASCII word boundaries.
+pub fn has_word_phrase(hay_lower: str, needle: str) -> bool {
+    let nlen = needle.len()
+    let hlen = hay_lower.len()
+    if nlen == 0 || nlen > hlen { return false }
+    let start: u64 = 0
+    while start + nlen <= hlen {
+        let matched = true
+        for k in 0..nlen {
+            if hay_lower.byte(start + k) != needle.byte(k) {
+                matched = false
+                break
+            }
+        }
+        if matched {
+            let left_ok = start == 0 || !is_boundary_word_byte(hay_lower.byte(start - 1))
+            let right_ok = start + nlen == hlen || !is_boundary_word_byte(hay_lower.byte(start + nlen))
+            if left_ok && right_ok { return true }
+        }
+        start += 1
+    }
+    false
+}
+
+fn push_connected(mut out: Vec<ConnectedHit>, hay: str, written: str, spoken: str, tip: str) {
+    if has_word_phrase(hay, written) {
+        out.push(ConnectedHit {
+            written: written.clone(),
+            spoken: spoken.clone(),
+            tip: tip.clone(),
+        })
+    }
+}
+
+pub fn detect_connected_speech(text: str) -> Vec<ConnectedHit> {
+    let hay = ascii_lower_str(text)
+    let out: Vec<ConnectedHit> = []
+    push_connected(mut out, hay, "want to", "wanna", "En habla r\u{00e1}pida suele sonar /\u{02c8}w\u{0251}\u{02d0}n\u{0259}/ (no aplica con wants to).")
+    push_connected(mut out, hay, "going to", "gonna", "Cuando expresa futuro/intenci\u{00f3}n suele reducirse a /\u{02c8}\u{0261}\u{0259}n\u{0259}/.")
+    push_connected(mut out, hay, "have to", "hafta", "La v se ensordece ante la t: suena /\u{02c8}h\u{00e6}ft\u{0259}/.")
+    push_connected(mut out, hay, "got to", "gotta", "Flap T + reducci\u{00f3}n: /\u{02c8}\u{0261}\u{0251}\u{02d0}t\u{0259}/.")
+    push_connected(mut out, hay, "should have", "shoulda", "Forma d\u{00e9}bil de have: /\u{02c8}\u{0283}\u{028a}d\u{0259}/.")
+    push_connected(mut out, hay, "would have", "woulda", "Forma d\u{00e9}bil de have: /\u{02c8}w\u{028a}d\u{0259}/.")
+    push_connected(mut out, hay, "could have", "coulda", "Forma d\u{00e9}bil de have: /\u{02c8}k\u{028a}d\u{0259}/.")
+    push_connected(mut out, hay, "might have", "mighta", "Forma d\u{00e9}bil de have: /\u{02c8}ma\u{026a}t\u{0259}/.")
+    push_connected(mut out, hay, "must have", "musta", "Forma d\u{00e9}bil de have: /\u{02c8}m\u{028c}st\u{0259}/.")
+    push_connected(mut out, hay, "did you", "didja", "Asimilaci\u{00f3}n d + y \u{2192} /\u{02c8}d\u{026a}d\u{0292}\u{0259}/.")
+    push_connected(mut out, hay, "would you", "wouldja", "Asimilaci\u{00f3}n d + y \u{2192} /\u{02c8}w\u{028a}d\u{0292}\u{0259}/.")
+    push_connected(mut out, hay, "could you", "couldja", "Asimilaci\u{00f3}n d + y \u{2192} /\u{02c8}k\u{028a}d\u{0292}\u{0259}/.")
+    push_connected(mut out, hay, "do you", "d\u{2019}ya / j\u{0259}", "En preguntas r\u{00e1}pidas se comprime: /d\u{0292}\u{0259}/.")
+    push_connected(mut out, hay, "kind of", "kinda", "of se reduce a schwa /\u{0259}/: /\u{02c8}ka\u{026a}nd\u{0259}/.")
+    push_connected(mut out, hay, "sort of", "sorta", "of se reduce a schwa /\u{0259}/: /\u{02c8}s\u{0254}\u{02d0}rt\u{0259}/.")
+    push_connected(mut out, hay, "out of", "outta", "Enlace consonante + vocal: /\u{02c8}a\u{028a}t\u{0259}/.")
+    push_connected(mut out, hay, "a lot of", "a lotta", "Flap T + schwa: /\u{0259} \u{02c8}l\u{0251}\u{02d0}t\u{0259}/.")
+    push_connected(mut out, hay, "don't know", "dunno", "Muy com\u{00fa}n en ingl\u{00e9}s conversacional: /d\u{0259}\u{02c8}no\u{028a}/.")
+    push_connected(mut out, hay, "let me", "lemme", "Se funde la t en la m: /\u{02c8}l\u{025b}mi/.")
+    push_connected(mut out, hay, "give me", "gimme", "Se elide la v: /\u{02c8}\u{0261}\u{026a}mi/.")
+    push_connected(mut out, hay, "to the", "t\u{2019}the", "to se reduce a /t\u{0259}/ y pasa r\u{00e1}pido hacia the.")
+    push_connected(mut out, hay, "for the", "fer the", "for en posici\u{00f3}n \u{00e1}tona suele sonar /f\u{0259}r/.")
+    push_connected(mut out, hay, "used to", "yusta", "La d se asimila con t: /\u{02c8}ju\u{02d0}st\u{0259}/.")
+    push_connected(mut out, hay, "are you", "arya / ya", "are se debilita a /\u{0259}r/ antes de you.")
+    out
+}
+
+pub fn format_seconds(has_val: bool, sec: f64) -> str {
+    if !has_val || sec < 0.0 {
+        if !has_val { return "--:--" }
+    }
+    let total: u64 = if sec > 0.0 { sec.to_u64() } else { 0 }
+    let m = total / 60
+    let s = total % 60
+    let ms = if m < 10 { "0$m" } else { "$m" }
+    let ss = if s < 10 { "0$s" } else { "$s" }
+    "$ms:$ss"
+}
+
+fn strip_html_tags(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len())
+    let in_tag = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '<' {
+            in_tag = true
+        } else if b == '>' && in_tag {
+            in_tag = false
+        } else if !in_tag {
+            buf.push_byte(b)
+        }
+    }
+    buf.into_str_lossy().trim().clone()
+}
+
+fn parse_ts_token(raw: str) -> (bool, f64) {
+    let s = raw.trim().replace(",", ".")
+    if s.is_empty() { return (false, 0.0) }
+    let parts = s.split(":")
+    if parts.len() == 2 {
+        let m = std.num.parse_f64(parts[0]) catch { std.Malformed { .. } => -1.0 }
+        let sec = std.num.parse_f64(parts[1]) catch { std.Malformed { .. } => -1.0 }
+        if m < 0.0 || sec < 0.0 { return (false, 0.0) }
+        return (true, m * 60.0 + sec)
+    }
+    if parts.len() == 3 {
+        let h = std.num.parse_f64(parts[0]) catch { std.Malformed { .. } => -1.0 }
+        let m = std.num.parse_f64(parts[1]) catch { std.Malformed { .. } => -1.0 }
+        let sec = std.num.parse_f64(parts[2]) catch { std.Malformed { .. } => -1.0 }
+        if h < 0.0 || m < 0.0 || sec < 0.0 { return (false, 0.0) }
+        return (true, h * 3600.0 + m * 60.0 + sec)
+    }
+    (false, 0.0)
+}
+
+// Parses optional leading timestamp: [mm:ss], (mm:ss), or mm:ss (optional :ss and .mmm).
+// Returns (found, ts_seconds, rest_offset).
+fn parse_leading_timestamp(line: str) -> (bool, f64, u64) {
+    let n = line.len()
+    let pos: u64 = 0
+    if pos < n && (line.byte(pos) == '[' || line.byte(pos) == '(') {
+        pos += 1
+    }
+    let ts_start = pos
+    let d1: u64 = 0
+    while pos < n && is_digit(line.byte(pos)) && d1 < 2 {
+        pos += 1
+        d1 += 1
+    }
+    if d1 == 0 || pos >= n || line.byte(pos) != ':' { return (false, 0.0, 0) }
+    pos += 1
+    let d2: u64 = 0
+    while pos < n && is_digit(line.byte(pos)) && d2 < 2 {
+        pos += 1
+        d2 += 1
+    }
+    if d2 != 2 { return (false, 0.0, 0) }
+    if pos < n && line.byte(pos) == ':' {
+        pos += 1
+        let d3: u64 = 0
+        while pos < n && is_digit(line.byte(pos)) && d3 < 2 {
+            pos += 1
+            d3 += 1
+        }
+        if d3 != 2 { return (false, 0.0, 0) }
+    }
+    if pos < n && (line.byte(pos) == '.' || line.byte(pos) == ',') {
+        pos += 1
+        let df: u64 = 0
+        while pos < n && is_digit(line.byte(pos)) && df < 3 {
+            pos += 1
+            df += 1
+        }
+        if df == 0 { return (false, 0.0, 0) }
+    }
+    let ts_end = pos
+    if pos < n && (line.byte(pos) == ']' || line.byte(pos) == ')') {
+        pos += 1
+    }
+    let parsed = parse_ts_token(line[ts_start..ts_end])
+    if !parsed.0 { return (false, 0.0, 0) }
+    (true, parsed.1, pos)
+}
+
+fn trim_dash_prefix(s: str) -> str {
+    let t = s.trim()
+    if t.starts_with("-") {
+        return t[1..t.len()].trim().clone()
+    }
+    if t.starts_with("\u{2013}") {
+        return t[3..t.len()].trim().clone()
+    }
+    t.clone()
+}
+
+pub fn parse_transcript(raw: str) -> Vec<CueOut> {
+    let normalized = raw.replace("\r\n", "\n")
+    let trimmed = normalized.trim()
+    if trimmed.is_empty() { return [] }
+
+    let cues: Vec<CueOut> = []
+    if trimmed.contains("-->") {
+        let lines = trimmed.lines()
+        let idx: u64 = 0
+        while idx < lines.len() {
+            let line = lines[idx].trim()
+            if line.contains("-->") {
+                let arrow_parts = line.split("-->")
+                let start_tok = arrow_parts[0].trim().split(" ")[0]
+                let end_tok = if arrow_parts.len() > 1 { arrow_parts[1].trim().split(" ")[0] } else { "" }
+                let sp = parse_ts_token(start_tok)
+                let ep = parse_ts_token(end_tok)
+                idx += 1
+                let body_parts: Vec<str> = []
+                while idx < lines.len() {
+                    let bl = lines[idx].trim()
+                    if bl.is_empty() { break }
+                    body_parts.push(bl.clone())
+                    idx += 1
+                }
+                let joined = std.text.join(body_parts, " ")
+                let body = strip_html_tags(joined)
+                if !body.is_empty() {
+                    let cid = cues.len() + 1
+                    cues.push(CueOut {
+                        id: "cue-$cid",
+                        has_start: sp.0,
+                        start: sp.1,
+                        has_end: ep.0,
+                        end: ep.1,
+                        text: body,
+                    })
+                }
+            } else {
+                idx += 1
+            }
+        }
+        if cues.len() > 0 { return cues }
+    }
+
+    let pending_has = false
+    let pending_start: f64 = 0.0
+    for raw_line in trimmed.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        let lead = parse_leading_timestamp(line)
+        if lead.0 {
+            let rest = trim_dash_prefix(line[lead.2..line.len()])
+            if rest.is_empty() {
+                pending_has = true
+                pending_start = lead.1
+            } else {
+                pending_has = false
+                let cid = cues.len() + 1
+                cues.push(CueOut {
+                    id: "cue-$cid",
+                    has_start: true,
+                    start: lead.1,
+                    has_end: false,
+                    end: 0.0,
+                    text: rest,
+                })
+            }
+        } else {
+            let cid = cues.len() + 1
+            cues.push(CueOut {
+                id: "cue-$cid",
+                has_start: pending_has,
+                start: pending_start,
+                has_end: false,
+                end: 0.0,
+                text: line.clone(),
+            })
+            pending_has = false
+            pending_start = 0.0
+        }
+    }
+    cues
+}
+
+fn extract_11_after(s: str, marker: str) -> OptStrReply {
+    let found_pos: Option<u64> = try {
+        Option.Some { value: s.find(marker)? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match found_pos {
+        .Some { value: idx } => {
+            let start = idx + marker.len()
+            if start + 11 <= s.len() {
+                let ok = true
+                for k in 0..11u64 {
+                    if !is_yt_id_char(s.byte(start + k)) { ok = false }
+                }
+                if ok {
+                    return OptStrReply { found: true, value: s[start..start + 11].clone() }
+                }
+            }
+            OptStrReply { found: false, value: "" }
+        }
+        .None => OptStrReply { found: false, value: "" },
+    }
+}
+
+pub fn parse_youtube_id(raw: str) -> OptStrReply {
+    let s = raw.trim()
+    if s.is_empty() { return OptStrReply { found: false, value: "" } }
+    if s.len() == 11 {
+        let ok = true
+        for k in 0..11u64 {
+            if !is_yt_id_char(s.byte(k)) { ok = false }
+        }
+        if ok { return OptStrReply { found: true, value: s.clone() } }
+    }
+    let m1 = extract_11_after(s, "?v=")
+    if m1.found { return m1 }
+    let m2 = extract_11_after(s, "&v=")
+    if m2.found { return m2 }
+    let m3 = extract_11_after(s, "youtu.be/")
+    if m3.found { return m3 }
+    let m4 = extract_11_after(s, "/embed/")
+    if m4.found { return m4 }
+    let m5 = extract_11_after(s, "/shorts/")
+    if m5.found { return m5 }
+    OptStrReply { found: false, value: "" }
+}
+
+pub fn safe_listening(doc: [u8]) -> str {
+    let decoded: Option<ListeningReq> = try {
+        Option.Some { value: std.json.decode_bytes<ListeningReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "diff" {
+                std.json.encode(diff_words(req.attempt, req.target))
+            } else if req.op == "connected" {
+                std.json.encode(ConnectedReply { hits: detect_connected_speech(req.text) })
+            } else if req.op == "transcript" {
+                std.json.encode(CuesReply { cues: parse_transcript(req.text) })
+            } else if req.op == "format_sec" {
+                std.json.encode(StrOut { value: format_seconds(req.has_seconds, req.seconds) })
+            } else if req.op == "youtube_id" {
+                std.json.encode(parse_youtube_id(req.url))
+            } else {
+                error_json("operaci\u{00f3}n de listening desconocida")
+            }
+        }
+        .None => error_json("JSON de listening inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_listening")
+pub fn janulus_listening(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_listening(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "listening detect_connected_speech matches native reductions without false positives" {
+    let hits = detect_connected_speech("I am going to tell you what I should have done. Did you hear?")
+    assert hits.len() == 3
+    assert hits[0].spoken == "gonna"
+    assert hits[1].spoken == "shoulda"
+    assert hits[2].spoken == "didja"
+
+    let negative = detect_connected_speech("She wants to leave now.")
+    assert negative.len() == 0
+}
+
+test "listening parse_transcript handles SRT, brackets, parens, and YouTube 2-line" {
+    let srt = "1\n00:00:01,000 --> 00:00:03,500\nI am going to leave.\n\n2\n00:00:04,000 --> 00:00:06,200\n<i>Did you hear that?</i>"
+    let cues = parse_transcript(srt)
+    assert cues.len() == 2
+    assert cues[0].start == 1.0
+    assert cues[1].text == "Did you hear that?"
+
+    let yt = parse_transcript("0:00\nHello everybody!\n1:05\nWelcome to my flat.")
+    assert yt.len() == 2
+    assert yt[0].start == 0.0
+    assert yt[1].start == 65.0
+
+    let parens = parse_transcript("(00:00) Stand by for Extra.\n(01:15) Did you get my message?")
+    assert parens.len() == 2
+    assert parens[1].start == 75.0
+    assert format_seconds(true, 72.0) == "01:12"
+    assert format_seconds(false, 0.0) == "--:--"
+}
+
+test "listening parse_youtube_id extracts IDs from watch, share, embed, and shorts URLs" {
+    assert parse_youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s").value == "dQw4w9WgXcQ"
+    assert parse_youtube_id("https://youtu.be/dQw4w9WgXcQ").value == "dQw4w9WgXcQ"
+    assert parse_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ").value == "dQw4w9WgXcQ"
+    assert !parse_youtube_id("https://example.com/video").found
+}

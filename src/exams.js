@@ -1,4 +1,20 @@
+import { invokeJsonSync } from './engine.js'
 import { chatOllama, loadOllamaModel, loadOllamaUrl } from './ollama.js'
+
+function baseExamsReq() {
+  return {
+    op: 'timer',
+    text: '',
+    min_words: 60,
+    max_words: 180,
+    items: [],
+    objective_band: 0,
+    productive_band: 0,
+    target_band: 5.0,
+    min_section_band: 0,
+    seconds: 0,
+  }
+}
 
 export const EXAMS_KEY = 'janulus.exams.v1'
 
@@ -451,28 +467,6 @@ export const STAGE_EXAMS = [
   },
 ]
 
-const CONNECTORS = [
-  'because',
-  'although',
-  'however',
-  'therefore',
-  'moreover',
-  'furthermore',
-  'consequently',
-  'for example',
-  'for instance',
-  'whereas',
-  'while',
-  'instead',
-  'meanwhile',
-  'firstly',
-  'secondly',
-  'finally',
-  'in addition',
-  'nevertheless',
-  'despite',
-]
-
 function roundHalfBand(val) {
   const clamped = Math.max(2.0, Math.min(9.0, Number(val) || 4.0))
   return Math.round(clamped * 2) / 2
@@ -480,65 +474,55 @@ function roundHalfBand(val) {
 
 export function scoreObjectiveSection(exam, answers = {}) {
   const items = [...(exam?.reading?.questions || []), ...(exam?.grammar || [])]
-  let correct = 0
-  const breakdown = items.map((q) => {
-    const picked = answers[q.id]
-    const ok = picked === q.answer
-    if (ok) correct += 1
-    return { id: q.id, ok, picked, expected: q.answer }
+  const res = invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'objective',
+    items: items.map((q) => ({
+      id: String(q.id),
+      picked: answers[q.id] === undefined ? -1 : Number(answers[q.id]),
+      answer: Number(q.answer),
+    })),
   })
-  const pct = items.length ? Math.round((correct / items.length) * 100) : 0
-  // Map % to an indicative IELTS Band scale (3.0 -> 8.5)
-  const band = roundHalfBand(2.5 + (pct / 100) * 6.0)
-  return { correct, total: items.length, pct, band, breakdown }
+  return {
+    correct: res.correct,
+    total: res.total,
+    pct: res.pct,
+    band: res.band,
+    breakdown: res.breakdown.map((b) => ({
+      id: b.id,
+      ok: b.ok,
+      picked: b.picked === -1 ? undefined : b.picked,
+      expected: b.expected,
+    })),
+  }
 }
 
 export function countWords(text) {
-  return String(text || '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length
+  return invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'count_words',
+    text: String(text || ''),
+  }).count
 }
 
-/** Deterministic rubric fallback when Ollama is offline or unavailable. */
+/** Deterministic rubric fallback executed in Blood/WASM (`janulus_exams`). */
 export function scoreTextHeuristic(text, minWords = 60, maxWords = 180) {
-  const raw = String(text || '').trim()
-  const words = raw.split(/\s+/).filter(Boolean)
-  const wc = words.length
-  if (wc < 10) {
-    return {
-      taskAchievement: 2.5,
-      coherence: 2.5,
-      lexical: 2.5,
-      grammar: 2.5,
-      band: 2.5,
-      wordCount: wc,
-      connectorHits: [],
-      summaryEs: `Texto muy breve (${wc} palabras). Intentá llegar al menos a ${minWords} palabras para una evaluación realista.`,
-      corrections: [],
-      upgradedWriting: '',
-      source: 'local',
-    }
-  }
-  const lower = raw.toLowerCase()
-  const connectorHits = CONNECTORS.filter((c) => lower.includes(c))
-  const uniqueRatio = new Set(words.map((w) => w.toLowerCase().replace(/[^a-z']/g, ''))).size / wc
-  const sentences = raw.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean).length
-  const lenScore = wc >= minWords && wc <= maxWords * 1.25 ? 6.5 : wc >= minWords * 0.7 ? 5.5 : 4.5
-  const cohScore = Math.min(8.0, 4.0 + connectorHits.length * 0.7 + (sentences >= 3 ? 0.5 : 0))
-  const lexScore = Math.min(8.0, 4.0 + (uniqueRatio > 0.65 ? 2.0 : uniqueRatio > 0.52 ? 1.2 : 0.6))
-  const graScore = Math.min(7.5, 4.5 + (sentences >= 4 ? 1.0 : 0.4) + (connectorHits.length >= 2 ? 0.5 : 0))
-  const band = roundHalfBand((lenScore + cohScore + lexScore + graScore) / 4)
-
+  const res = invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'heuristic',
+    text: String(text || ''),
+    min_words: Math.max(0, Math.floor(Number(minWords) || 60)),
+    max_words: Math.max(0, Math.floor(Number(maxWords) || 180)),
+  })
   return {
-    taskAchievement: roundHalfBand(lenScore),
-    coherence: roundHalfBand(cohScore),
-    lexical: roundHalfBand(lexScore),
-    grammar: roundHalfBand(graScore),
-    band,
-    wordCount: wc,
-    connectorHits,
-    summaryEs: `Evaluación automática local (${wc} palabras, ${connectorHits.length} conectores). Conectá Ollama (recomendado: gemma4/gpt-oss) para corrección detallada de gramática y estilo.`,
+    taskAchievement: res.task_achievement,
+    coherence: res.coherence,
+    lexical: res.lexical,
+    grammar: res.grammar,
+    band: res.band,
+    wordCount: res.word_count,
+    connectorHits: res.connector_hits,
+    summaryEs: res.summary_es,
     corrections: [],
     upgradedWriting: '',
     source: 'local',
@@ -731,35 +715,42 @@ export async function evaluateMockCoach({
 }
 
 export function combineBand(objectiveBand, productiveBand) {
-  return roundHalfBand(objectiveBand * 0.45 + productiveBand * 0.55)
+  return invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'combine',
+    objective_band: Number(objectiveBand) || 0,
+    productive_band: Number(productiveBand) || 0,
+  }).band
 }
 
 /**
- * Evaluates pass/fail enforcing per-section minimum floor for strict Final exams,
- * preventing a strong Reading from masking a weak Writing/Speaking.
+ * Evaluates pass/fail enforcing per-section minimum floor for strict Final exams in Blood/WASM.
  */
 export function evaluateExamPass(exam, objectiveBand, productiveBand) {
-  const overallBand = combineBand(objectiveBand, productiveBand)
-  const target = Number(exam?.targetBand || 5.0)
-  const minFloor = Number(exam?.minSectionBand || 0)
-  const minAchieved = Math.min(objectiveBand, productiveBand)
-  const meetsOverall = overallBand >= Math.max(3.5, target - 0.5)
-  const meetsFloor = minFloor <= 0 || minAchieved >= minFloor
+  const res = invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'pass',
+    objective_band: Number(objectiveBand) || 0,
+    productive_band: Number(productiveBand) || 0,
+    target_band: Number(exam?.targetBand || 5.0),
+    min_section_band: Number(exam?.minSectionBand || 0),
+  })
   return {
-    overallBand,
-    meetsOverall,
-    meetsFloor,
-    minFloor,
-    weakSection: objectiveBand < minFloor ? 'Reading & Grammar' : productiveBand < minFloor ? 'Writing & Speaking' : null,
-    passed: meetsOverall && meetsFloor,
+    overallBand: res.overall_band,
+    meetsOverall: res.meets_overall,
+    meetsFloor: res.meets_floor,
+    minFloor: res.min_floor,
+    weakSection: res.weak_section || null,
+    passed: res.passed,
   }
 }
 
 export function formatTimer(seconds) {
-  const s = Math.max(0, Math.floor(seconds))
-  const m = Math.floor(s / 60)
-  const r = s % 60
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+  return invokeJsonSync('janulus_exams', {
+    ...baseExamsReq(),
+    op: 'timer',
+    seconds: Number(seconds) || 0,
+  }).value
 }
 
 export function loadExamHistory() {
