@@ -1,0 +1,411 @@
+.tutor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 256px;
+  gap: 16px;
+  align-items: start;
+}
+
+.tutor-main {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.tutor-frame {
+  position: sticky;
+  top: 16px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(180deg, #faf6ef 0%, #f3ece0 100%);
+  border: 1px solid #d8cfc0;
+  text-align: center;
+}
+
+.tutor-stage {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.tutor-svg {
+  position: relative;
+  z-index: 2;
+  width: 144px;
+  height: 144px;
+  display: block;
+}
+
+.tutor-halo {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 250ms ease, transform 250ms ease;
+}
+
+.tutor-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  transition: border-color 220ms ease;
+}
+
+/* Portrait micro-motion */
+.tutor-head {
+  transform-origin: 90px 112px;
+  animation: tutorBreathe 4.2s ease-in-out infinite;
+}
+
+.tutor-eyes {
+  transform-origin: 90px 80px;
+  animation: tutorBlink 5.2s ease-in-out infinite;
+}
+
+@keyframes tutorBreathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(1.6px); }
+}
+
+@keyframes tutorBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+
+/* State: listening */
+.tutor-state-listening .tutor-ring {
+  border-color: #1c6b4b;
+}
+
+.tutor-state-listening .tutor-halo {
+  opacity: 1;
+  background: radial-gradient(circle, rgba(28, 107, 75, 0.22) 55%, transparent 72%);
+  animation: tutorPulse 1.4s ease-in-out infinite;
+}
+
+.tutor-state-listening .tutor-head {
+  transform: translateY(2px) scale(1.015);
+}
+
+.tutor-state-listening .brow-left,
+.tutor-state-listening .brow-right {
+  transform: translateY(-2px);
+}
+
+@keyframes tutorPulse {
+  0%, 100% { transform: scale(0.96); opacity: 0.7; }
+  50% { transform: scale(1.1); opacity: 0.25; }
+}
+
+.tutor-eq {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #1c6b4b;
+  height: 20px;
+}
+
+.tutor-eq span {
+  width: 3px;
+  height: 6px;
+  border-radius: 2px;
+  background: #faf6ef;
+  animation: tutorEq 0.75s ease-in-out infinite;
+}
+
+.tutor-eq span:nth-child(2) { animation-delay: 0.15s; }
+.tutor-eq span:nth-child(3) { animation-delay: 0.3s; }
+.tutor-eq span:nth-child(4) { animation-delay: 0.45s; }
+
+@keyframes tutorEq {
+  0%, 100% { height: 4px; }
+  50% { height: 12px; }
+}
+
+/* State: thinking */
+.tutor-state-thinking .tutor-ring {
+  border-color: #d99a26;
+}
+
+.tutor-state-thinking .tutor-pupil {
+  transform: translate(2.2px, -1.5px);
+  transition: transform 200ms ease;
+}
+
+.tutor-state-thinking .brow-right {
+  transform: translateY(-2.5px);
+}
+
+.tutor-orbit {
+  position: absolute;
+  top: -4px;
+  right: 2px;
+  z-index: 4;
+  display: inline-flex;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #181411;
+}
+
+.tutor-orbit .td {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #d99a26;
+  animation: tutorThink 1.1s ease-in-out infinite;
+}
+
+.tutor-orbit .td-2 { animation-delay: 0.18s; }
+.tutor-orbit .td-3 { animation-delay: 0.36s; }
+
+@keyframes tutorThink {
+  0%, 100% { opacity: 0.35; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2.5px); }
+}
+
+/* State: speaking */
+.tutor-state-speaking .tutor-ring {
+  border-color: #145b7a;
+}
+
+.tutor-state-speaking .tutor-head {
+  animation: tutorNod 1.1s ease-in-out infinite;
+}
+
+@keyframes tutorNod {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  30% { transform: rotate(-1.5deg) translateY(1px); }
+  70% { transform: rotate(1.5deg) translateY(0.5px); }
+}
+
+.tutor-mouth-talk {
+  transform-origin: 90px 103.5px;
+  animation: tutorTalk 0.34s ease-in-out infinite alternate;
+}
+
+@keyframes tutorTalk {
+  0% { transform: scaleY(0.35) scaleX(0.92); }
+  50% { transform: scaleY(0.95) scaleX(1.06); }
+  100% { transform: scaleY(0.6) scaleX(0.98); }
+}
+
+.tutor-waves .tw {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 36px;
+  border: 2px solid #145b7a;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  animation: tutorWave 1s ease-out infinite;
+  z-index: 3;
+}
+
+.tutor-waves .tw-l {
+  left: -10px;
+  border-right-color: transparent;
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+}
+
+.tutor-waves .tw-r {
+  right: -10px;
+  border-left-color: transparent;
+  border-top-color: transparent;
+  border-bottom-color: transparent;
+}
+
+@keyframes tutorWave {
+  0% { opacity: 0.9; transform: translateY(-50%) scale(0.85); }
+  100% { opacity: 0; transform: translateY(-50%) scale(1.25); }
+}
+
+/* State: correcting */
+.tutor-state-correcting .tutor-ring {
+  border-color: #b83d22;
+}
+
+.tutor-badge-icon {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #b83d22;
+  color: #faf6ef;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  border: 2px solid #faf6ef;
+}
+
+/* State: celebrating */
+.tutor-state-celebrating .tutor-ring {
+  border-color: #d99a26;
+}
+
+.tutor-state-celebrating .tutor-head {
+  animation: tutorCheer 0.9s ease-in-out infinite;
+}
+
+@keyframes tutorCheer {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-3px) rotate(-1.2deg); }
+}
+
+.tutor-sparks .sp {
+  position: absolute;
+  z-index: 4;
+  color: #d99a26;
+  font-size: 16px;
+  animation: tutorSpark 1.4s ease-in-out infinite;
+}
+
+.tutor-sparks .sp-1 { top: -2px; left: 8px; }
+.tutor-sparks .sp-2 { top: 8px; right: 2px; animation-delay: 0.3s; color: #b83d22; }
+.tutor-sparks .sp-3 { bottom: 16px; left: 0; animation-delay: 0.6s; color: #1c6b4b; }
+
+@keyframes tutorSpark {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+/* Info area */
+.tutor-info {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.tutor-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tutor-name {
+  margin: 0;
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 16px;
+  color: #181411;
+}
+
+.tutor-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(24, 20, 17, 0.06);
+  color: #181411;
+  align-self: flex-start;
+}
+
+.tutor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6f6659;
+}
+
+.tutor-state-listening .tutor-dot { background: #1c6b4b; }
+.tutor-state-thinking .tutor-dot { background: #d99a26; }
+.tutor-state-speaking .tutor-dot { background: #145b7a; }
+.tutor-state-correcting .tutor-dot { background: #b83d22; }
+.tutor-state-celebrating .tutor-dot { background: #d99a26; }
+
+.tutor-caption {
+  margin: 0;
+  line-height: 1.45;
+  color: #4f463c;
+}
+
+.tutor-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #d8cfc0;
+  font-size: 11px;
+}
+
+.tutor-context-strip {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #faf6ef;
+}
+
+.tutor-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed #e2d8c8;
+}
+
+@media (max-width: 900px) {
+  .tutor-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .tutor-frame {
+    position: static;
+    order: -1;
+    flex-direction: row;
+    text-align: left;
+    padding: 12px 14px;
+    gap: 12px;
+  }
+
+  .tutor-stage {
+    width: 82px;
+    height: 82px;
+  }
+
+  .tutor-svg {
+    width: 78px;
+    height: 78px;
+  }
+
+  .tutor-meta-row {
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutor-head,
+  .tutor-eyes,
+  .tutor-halo,
+  .tutor-eq span,
+  .tutor-orbit .td,
+  .tutor-mouth-talk,
+  .tutor-waves .tw,
+  .tutor-sparks .sp {
+    animation: none;
+  }
+}
