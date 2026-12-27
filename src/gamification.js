@@ -1,18 +1,9 @@
 import { todayKey } from './coach.js'
+import { invokeJsonSync } from './engine.js'
 
 export const GAME_KEY = 'janulus.game.v1'
 export const DAILY_XP_GOAL = 100
 export const MAX_FREEZES = 3
-
-const RANKS = [
-  { minLevel: 16, name: 'Janulus' },
-  { minLevel: 12, name: 'Políglota' },
-  { minLevel: 9, name: 'Fluido' },
-  { minLevel: 7, name: 'Conversador' },
-  { minLevel: 5, name: 'Constructor' },
-  { minLevel: 3, name: 'Explorador' },
-  { minLevel: 1, name: 'Aprendiz' },
-]
 
 export const DAILY_QUEST_DEFS = [
   {
@@ -81,40 +72,80 @@ export const XP_TABLE = {
   'block:complete': 30,
 }
 
-export function levelThreshold(level) {
-  let total = 0
-  for (let lv = 1; lv < level; lv += 1) {
-    total += 100 + (lv - 1) * 50
+function baseGameReq() {
+  return {
+    op: 'level',
+    xp: 0,
+    level: 1,
+    combo: 0,
+    prev_combo: 0,
+    event_type: '',
+    success: true,
+    event_xp: -1,
+    block_id: '',
+    claimed_blocks: [],
+    claimed_quests: [],
+    chest_claimed: false,
+    daily_xp: 0,
+    daily_goal_xp: DAILY_XP_GOAL,
+    goal_celebrated: false,
+    counts: { practice: 0, listening: 0, active: 0 },
+    freezes: 1,
+    best_combo: 0,
+    perfect_dictations: 0,
+    speaking_total: 0,
+    chests_total: 0,
+    unlocked: [],
+    all_blocks_done: false,
+    streak: 0,
+    day: '',
+    quest_id: '',
+    activity: [],
+    frozen_days: [],
   }
-  return total
+}
+
+function mapLevelInfo(info) {
+  return {
+    level: info.level,
+    rank: info.rank,
+    xp: info.xp,
+    intoLevel: info.into_level,
+    span: info.span,
+    nextFloor: info.next_floor,
+    pct: info.pct,
+  }
+}
+
+function achDefsByIds(ids = []) {
+  return ids.map((id) => ACHIEVEMENTS.find((a) => a.id === id)).filter(Boolean)
+}
+
+export function levelThreshold(level) {
+  const res = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'threshold',
+    level: Math.max(1, Math.floor(Number(level) || 1)),
+  })
+  return res.threshold
 }
 
 export function getLevelInfo(xp = 0) {
-  const safeXp = Math.max(0, Math.floor(Number(xp) || 0))
-  let level = 1
-  while (safeXp >= levelThreshold(level + 1) && level < 100) {
-    level += 1
-  }
-  const currentFloor = levelThreshold(level)
-  const nextFloor = levelThreshold(level + 1)
-  const span = Math.max(1, nextFloor - currentFloor)
-  const intoLevel = safeXp - currentFloor
-  const rank = RANKS.find((r) => level >= r.minLevel)?.name || 'Aprendiz'
-  return {
-    level,
-    rank,
-    xp: safeXp,
-    intoLevel,
-    span,
-    nextFloor,
-    pct: Math.min(100, Math.round((intoLevel / span) * 100)),
-  }
+  const res = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'level',
+    xp: Math.max(0, Math.floor(Number(xp) || 0)),
+  })
+  return mapLevelInfo(res)
 }
 
 export function getComboMultiplier(combo = 0) {
-  if (combo >= 10) return 2
-  if (combo >= 5) return 1.5
-  return 1
+  const res = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'combo',
+    combo: Math.max(0, Math.floor(Number(combo) || 0)),
+  })
+  return res.multiplier
 }
 
 export function emptyDaily() {
@@ -202,105 +233,50 @@ export function getTodayBucket(state, now = new Date()) {
 
 export function getDailyQuests(state, now = new Date()) {
   const { day, bucket } = getTodayBucket(state, now)
-  const quests = DAILY_QUEST_DEFS.map((def) => {
-    const value = Number(bucket.counts[def.metric] || 0)
-    const progress = Math.min(def.target, value)
-    const done = progress >= def.target
-    const claimed = bucket.claimedQuests.includes(def.id)
-    return {
-      ...def,
-      progress,
-      done,
-      claimed,
-      pct: Math.min(100, Math.round((progress / def.target) * 100)),
-    }
-  })
-  const allDone = quests.every((q) => q.done)
-  const allClaimed = quests.every((q) => q.claimed)
-  return {
+  const res = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'quests',
     day,
-    quests,
-    allDone,
-    allClaimed,
-    chestReady: allDone && !bucket.chestClaimed,
-    chestClaimed: Boolean(bucket.chestClaimed),
-  }
-}
-
-function maybeUnlockAchievements(state, ctx = {}) {
-  const unlocked = new Set(state.unlockedAchievements || [])
-  const newly = []
-  const grant = (id) => {
-    if (!unlocked.has(id)) {
-      unlocked.add(id)
-      const def = ACHIEVEMENTS.find((a) => a.id === id)
-      if (def) newly.push(def)
-    }
-  }
-
-  if (state.xp > 0) grant('first_xp')
-  if (state.bestCombo >= 5) grant('combo_5')
-  if (state.bestCombo >= 10) grant('combo_10')
-  if (state.totals.perfectDictations >= 1) grant('perfect_ear')
-  if (state.totals.speaking >= 1) grant('voice_on')
-  if (ctx.dailyGoalHit) grant('daily_goal')
-  if (state.totals.chests >= 1) grant('chest_1')
-  if (ctx.allBlocksDone) grant('all_blocks')
-  if ((ctx.streak || 0) >= 3) grant('streak_3')
-  if ((ctx.streak || 0) >= 7) grant('streak_7')
-  if (state.xp >= 500) grant('xp_500')
-  if (state.xp >= 1000) grant('xp_1000')
-
+    counts: {
+      practice: Number(bucket.counts.practice || 0),
+      listening: Number(bucket.counts.listening || 0),
+      active: Number(bucket.counts.active || 0),
+    },
+    claimed_quests: bucket.claimedQuests,
+    chest_claimed: Boolean(bucket.chestClaimed),
+  })
   return {
-    unlockedAchievements: Array.from(unlocked),
-    newAchievements: newly,
+    day: res.day,
+    quests: res.quests.map((q) => ({
+      id: q.id,
+      title: q.title,
+      desc: q.desc,
+      target: q.target,
+      xp: q.xp,
+      metric: q.metric,
+      accent: q.accent,
+      actionTab: q.action_tab,
+      progress: q.progress,
+      done: q.done,
+      claimed: q.claimed,
+      pct: q.pct,
+    })),
+    allDone: res.all_done,
+    allClaimed: res.all_claimed,
+    chestReady: res.chest_ready,
+    chestClaimed: res.chest_claimed,
   }
 }
 
 /**
- * Pure reducer that applies a learning event and returns:
- * { state, reward } where reward drives sound, confetti, +XP pops, banners & modals.
+ * Reducer backed by Blood/WASM (`janulus_game`) for XP, combos, milestones,
+ * daily goal, streak freeze auto-award, and achievement unlocking.
  */
 export function applyGameEvent(prevState, event, ctx = {}) {
   const now = ctx.now || new Date()
   const base = prevState || emptyGameState()
   const { day, bucket } = getTodayBucket(base, now)
-  const prevLevel = getLevelInfo(base.xp).level
-
   const type = event.type
-  const isSuccess = event.success !== false
-  const isNegative = type === 'phrase:again' || type === 'listening:again' || type === 'wb:wrong'
-  const isComboNeutral =
-    type === 'block:complete' ||
-    type === 'vocab:review' ||
-    type === 'speaking:turn' ||
-    type === 'speaking:feedback' ||
-    type === 'exam:complete'
-
-  // Prevent farming block toggle bonus.
-  if (type === 'block:complete' && event.blockId && bucket.claimedBlocks.includes(event.blockId)) {
-    return {
-      state: base,
-      reward: { xpGained: 0, multiplier: 1, duplicate: true },
-    }
-  }
-
-  let nextCombo = base.combo || 0
-  let comboBroken = false
-  if (isNegative || !isSuccess) {
-    comboBroken = nextCombo >= 3
-    nextCombo = 0
-  } else if (!isComboNeutral) {
-    nextCombo += 1
-  }
-
-  const multiplier = isNegative ? 1 : getComboMultiplier(nextCombo)
-  const baseXp = Number(event.xp ?? XP_TABLE[type] ?? 0)
-  const xpGained = isNegative ? baseXp : Math.round(baseXp * multiplier)
-  const comboMilestone =
-    !isNegative && nextCombo > (base.combo || 0) && [5, 10, 15, 20, 30, 50].includes(nextCombo)
-      ? nextCombo
-      : null
 
   const nextCounts = { ...bucket.counts }
   const nextTotals = { ...base.totals }
@@ -331,76 +307,86 @@ export function applyGameEvent(prevState, event, ctx = {}) {
       nextCounts.active += 1
     }
   } else if (type === 'block:complete') {
-    if (event.blockId) nextClaimedBlocks.push(event.blockId)
-    nextTotals.blocks += 1
+    if (event.blockId && !bucket.claimedBlocks.includes(event.blockId)) {
+      nextClaimedBlocks.push(event.blockId)
+      nextTotals.blocks += 1
+    }
   }
 
-  const nextXp = Math.max(0, (base.xp || 0) + xpGained)
-  const nextDailyXp = (bucket.xp || 0) + xpGained
-  const goal = Number(base.dailyGoalXp || DAILY_XP_GOAL)
-  const dailyGoalHit = !bucket.goalCelebrated && nextDailyXp >= goal
-
-  const nextBucket = {
-    ...bucket,
-    xp: nextDailyXp,
+  const out = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'event',
+    xp: Math.max(0, Math.floor(Number(base.xp) || 0)),
+    combo: Math.max(0, Math.floor(Number(base.combo) || 0)),
+    event_type: type,
+    success: event.success !== false,
+    event_xp: event.xp !== undefined ? Math.floor(Number(event.xp)) : -1,
+    block_id: String(event.blockId || ''),
+    claimed_blocks: bucket.claimedBlocks,
+    daily_xp: Math.max(0, Math.floor(Number(bucket.xp) || 0)),
+    daily_goal_xp: Number(base.dailyGoalXp || DAILY_XP_GOAL),
+    goal_celebrated: Boolean(bucket.goalCelebrated),
     counts: nextCounts,
-    claimedBlocks: nextClaimedBlocks,
-    goalCelebrated: bucket.goalCelebrated || dailyGoalHit,
+    freezes: Math.max(0, Math.floor(Number(base.freezes) || 0)),
+    best_combo: Math.max(0, Math.floor(Number(base.bestCombo) || 0)),
+    perfect_dictations: nextTotals.perfectDictations || 0,
+    speaking_total: nextTotals.speaking || 0,
+    chests_total: nextTotals.chests || 0,
+    unlocked: base.unlockedAchievements || [],
+    all_blocks_done: Boolean(ctx.allBlocksDone),
+    streak: Math.max(0, Math.floor(Number(ctx.streak) || 0)),
+    day,
+  })
+
+  if (out.duplicate) {
+    return {
+      state: base,
+      reward: { xpGained: 0, multiplier: 1, duplicate: true },
+    }
   }
 
-  let draft = {
+  const draft = {
     ...base,
-    xp: nextXp,
-    combo: nextCombo,
-    bestCombo: Math.max(base.bestCombo || 0, nextCombo),
+    xp: out.next_xp,
+    combo: out.combo,
+    bestCombo: out.best_combo,
+    freezes: out.next_freezes,
+    unlockedAchievements: out.unlocked_achievements,
     totals: nextTotals,
     daily: {
       ...(base.daily || {}),
-      [day]: nextBucket,
+      [day]: {
+        ...bucket,
+        xp: out.next_daily_xp,
+        counts: nextCounts,
+        claimedBlocks: nextClaimedBlocks,
+        goalCelebrated: bucket.goalCelebrated || out.daily_goal_hit,
+      },
     },
   }
 
-  const newLevelInfo = getLevelInfo(nextXp)
-  const leveledUp = newLevelInfo.level > prevLevel
-
-  // Auto-award 1 Streak Freeze when hitting daily goal for the first time today (if < MAX_FREEZES)
-  let freezeEarned = false
-  if (dailyGoalHit && (draft.freezes || 0) < MAX_FREEZES) {
-    draft = { ...draft, freezes: (draft.freezes || 0) + 1 }
-    freezeEarned = true
-  }
-
-  const { unlockedAchievements, newAchievements } = maybeUnlockAchievements(draft, {
-    dailyGoalHit: dailyGoalHit || nextDailyXp >= goal,
-    allBlocksDone: Boolean(ctx.allBlocksDone),
-    streak: ctx.streak || 0,
-  })
-  draft = { ...draft, unlockedAchievements }
-
   const beforeQuests = getDailyQuests(base, now).quests
   const afterQuests = getDailyQuests(draft, now).quests
-  const newlyCompletedQuests = afterQuests.filter(
-    (q, idx) => q.done && !beforeQuests[idx].done,
-  )
+  const newlyCompletedQuests = afterQuests.filter((q, idx) => q.done && !beforeQuests[idx].done)
 
   return {
     state: draft,
     reward: {
       type,
-      xpGained,
-      baseXp,
-      multiplier,
-      combo: nextCombo,
-      comboBroken,
-      comboMilestone,
-      leveledUp,
-      newLevel: leveledUp ? newLevelInfo : null,
-      dailyGoalHit,
-      freezeEarned,
+      xpGained: out.xp_gained,
+      baseXp: out.base_xp,
+      multiplier: out.multiplier,
+      combo: out.combo,
+      comboBroken: out.combo_broken,
+      comboMilestone: out.combo_milestone || null,
+      leveledUp: out.leveled_up,
+      newLevel: out.leveled_up ? mapLevelInfo(out.new_level) : null,
+      dailyGoalHit: out.daily_goal_hit,
+      freezeEarned: out.freeze_earned,
       newlyCompletedQuests,
-      newAchievements,
-      isPerfect: type === 'dictation:perfect',
-      isNegative,
+      newAchievements: achDefsByIds(out.new_achievements),
+      isPerfect: out.is_perfect,
+      isNegative: out.is_negative,
     },
   }
 }
@@ -414,45 +400,27 @@ export function claimQuestReward(prevState, questId, ctx = {}) {
   if (!quest || !quest.done || quest.claimed) {
     return { state: base, reward: { xpGained: 0 } }
   }
-  const prevLevel = getLevelInfo(base.xp).level
-  const nextXp = (base.xp || 0) + quest.xp
-  const nextDailyXp = (bucket.xp || 0) + quest.xp
-  const goal = Number(base.dailyGoalXp || DAILY_XP_GOAL)
-  const dailyGoalHit = !bucket.goalCelebrated && nextDailyXp >= goal
-
-  let draft = {
-    ...base,
-    xp: nextXp,
-    daily: {
-      ...(base.daily || {}),
-      [day]: {
-        ...bucket,
-        xp: nextDailyXp,
-        claimedQuests: [...bucket.claimedQuests, questId],
-        goalCelebrated: bucket.goalCelebrated || dailyGoalHit,
+  const res = applyGameEvent(
+    {
+      ...base,
+      daily: {
+        ...(base.daily || {}),
+        [day]: {
+          ...bucket,
+          claimedQuests: [...bucket.claimedQuests, questId],
+        },
       },
     },
-  }
-
-  const newLevelInfo = getLevelInfo(nextXp)
-  const leveledUp = newLevelInfo.level > prevLevel
-  const { unlockedAchievements, newAchievements } = maybeUnlockAchievements(draft, {
-    dailyGoalHit: dailyGoalHit || nextDailyXp >= goal,
-    streak: ctx.streak || 0,
-  })
-  draft = { ...draft, unlockedAchievements }
-
+    { type: 'quest:claim', xp: quest.xp, success: true },
+    { now, streak: ctx.streak || 0 },
+  )
   return {
-    state: draft,
+    state: res.state,
     reward: {
+      ...res.reward,
       type: 'quest:claim',
-      xpGained: quest.xp,
       questTitle: quest.title,
       multiplier: 1,
-      leveledUp,
-      newLevel: leveledUp ? newLevelInfo : null,
-      dailyGoalHit,
-      newAchievements,
     },
   }
 }
@@ -464,51 +432,36 @@ export function claimDailyChest(prevState, ctx = {}) {
   const info = getDailyQuests(base, now)
   if (!info.chestReady) return { state: base, reward: { xpGained: 0 } }
 
-  const prevLevel = getLevelInfo(base.xp).level
-  const nextXp = (base.xp || 0) + DAILY_CHEST_XP
-  const nextDailyXp = (bucket.xp || 0) + DAILY_CHEST_XP
-  const freezeEarned = (base.freezes || 0) < MAX_FREEZES
-  const goal = Number(base.dailyGoalXp || DAILY_XP_GOAL)
-  const dailyGoalHit = !bucket.goalCelebrated && nextDailyXp >= goal
-
-  let draft = {
-    ...base,
-    xp: nextXp,
-    freezes: freezeEarned ? (base.freezes || 0) + 1 : base.freezes || 0,
-    totals: {
-      ...base.totals,
-      chests: (base.totals.chests || 0) + 1,
-    },
-    daily: {
-      ...(base.daily || {}),
-      [day]: {
-        ...bucket,
-        xp: nextDailyXp,
-        chestClaimed: true,
-        goalCelebrated: bucket.goalCelebrated || dailyGoalHit,
+  const prevFreezes = Number(base.freezes || 0)
+  const res = applyGameEvent(
+    {
+      ...base,
+      totals: {
+        ...base.totals,
+        chests: (base.totals.chests || 0) + 1,
+      },
+      daily: {
+        ...(base.daily || {}),
+        [day]: {
+          ...bucket,
+          chestClaimed: true,
+        },
       },
     },
-  }
-
-  const newLevelInfo = getLevelInfo(nextXp)
-  const leveledUp = newLevelInfo.level > prevLevel
-  const { unlockedAchievements, newAchievements } = maybeUnlockAchievements(draft, {
-    dailyGoalHit: dailyGoalHit || nextDailyXp >= goal,
-    streak: ctx.streak || 0,
-  })
-  draft = { ...draft, unlockedAchievements }
-
+    { type: 'chest:daily', xp: DAILY_CHEST_XP, success: true },
+    { now, streak: ctx.streak || 0 },
+  )
+  const freezeEarned = prevFreezes < MAX_FREEZES
+  const nextState = freezeEarned && res.state.freezes === prevFreezes
+    ? { ...res.state, freezes: Math.min(MAX_FREEZES, prevFreezes + 1) }
+    : res.state
   return {
-    state: draft,
+    state: nextState,
     reward: {
+      ...res.reward,
       type: 'chest:daily',
-      xpGained: DAILY_CHEST_XP,
       multiplier: 1,
       freezeEarned,
-      leveledUp,
-      newLevel: leveledUp ? newLevelInfo : null,
-      dailyGoalHit,
-      newAchievements,
       chestOpened: true,
     },
   }
@@ -516,37 +469,31 @@ export function claimDailyChest(prevState, ctx = {}) {
 
 /**
  * If yesterday was missed (0 activity) but 2 days ago had activity and we have a Streak Freeze,
- * consume 1 freeze to protect the streak automatically.
+ * Blood/WASM computes whether to consume 1 freeze automatically.
  */
 export function applyStreakFreezeIfNeeded(gameState, activity = {}, now = new Date()) {
-  const freezes = Number(gameState?.freezes || 0)
-  if (freezes <= 0) return { state: gameState, used: false }
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const yesterday = new Date(today)
-  yesterday.setDate(yesterday.getDate() - 1)
-  const twoDaysAgo = new Date(today)
-  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2)
-
-  const yKey = todayKey(yesterday)
-  const t2Key = todayKey(twoDaysAgo)
+  const res = invokeJsonSync('janulus_game', {
+    ...baseGameReq(),
+    op: 'freeze',
+    freezes: Math.max(0, Math.floor(Number(gameState?.freezes) || 0)),
+    activity: Object.entries(activity || {})
+      .filter(([day, count]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number(count) > 0)
+      .map(([day, count]) => ({ day, count: Math.floor(Number(count)) })),
+    frozen_days: Array.isArray(gameState?.frozenDays) ? gameState.frozenDays : [],
+    day: todayKey(now),
+  })
+  if (!res.used) return { state: gameState, used: false }
   const frozen = new Set(gameState.frozenDays || [])
-  if (frozen.has(yKey)) return { state: gameState, used: false }
-
-  const yCount = Number(activity[yKey] || 0)
-  const t2Count = Number(activity[t2Key] || 0)
-  if (yCount === 0 && t2Count > 0) {
-    frozen.add(yKey)
-    return {
-      state: {
-        ...gameState,
-        freezes: freezes - 1,
-        frozenDays: Array.from(frozen),
-      },
-      used: true,
-      frozenDay: yKey,
-    }
+  frozen.add(res.frozen_day)
+  return {
+    state: {
+      ...gameState,
+      freezes: res.freezes,
+      frozenDays: Array.from(frozen),
+    },
+    used: true,
+    frozenDay: res.frozen_day,
   }
-  return { state: gameState, used: false }
 }
 
 /** Merge real activity + frozen days for streak calculation. */

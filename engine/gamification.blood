@@ -1,0 +1,470 @@
+namespace janulus_engine
+
+// ── Gamification Engine (XP, levels, ranks, combos, quests, chest, freezes) ──
+
+const DAILY_XP_GOAL: u64 = 100
+const MAX_FREEZES: u64 = 3
+const DAILY_CHEST_XP: u64 = 50
+
+@derive(std.Json)
+pub struct LevelInfo {
+    pub level: u64
+    pub rank: str
+    pub xp: u64
+    pub into_level: u64
+    pub span: u64
+    pub next_floor: u64
+    pub pct: u64
+}
+
+@derive(std.Json)
+pub struct QuestCounts {
+    pub practice: u64
+    pub listening: u64
+    pub active: u64
+}
+
+@derive(std.Json)
+pub struct QuestStatus {
+    pub id: str
+    pub title: str
+    pub desc: str
+    pub target: u64
+    pub xp: u64
+    pub metric: str
+    pub accent: str
+    pub action_tab: str
+    pub progress: u64
+    pub done: bool
+    pub claimed: bool
+    pub pct: u64
+}
+
+@derive(std.Json)
+pub struct DailyQuestsOut {
+    pub day: str
+    pub quests: Vec<QuestStatus>
+    pub all_done: bool
+    pub all_claimed: bool
+    pub chest_ready: bool
+    pub chest_claimed: bool
+}
+
+@derive(std.Json)
+pub struct FreezeCheckOut {
+    pub used: bool
+    pub frozen_day: str
+    pub freezes: u64
+}
+
+@derive(std.Json)
+pub struct GameCalcReq {
+    pub op: str
+    pub xp: i64
+    pub level: u64
+    pub combo: u64
+    pub prev_combo: u64
+    pub event_type: str
+    pub success: bool
+    pub event_xp: i64
+    pub block_id: str
+    pub claimed_blocks: Vec<str>
+    pub claimed_quests: Vec<str>
+    pub chest_claimed: bool
+    pub daily_xp: u64
+    pub daily_goal_xp: u64
+    pub goal_celebrated: bool
+    pub counts: QuestCounts
+    pub freezes: u64
+    pub best_combo: u64
+    pub perfect_dictations: u64
+    pub speaking_total: u64
+    pub chests_total: u64
+    pub unlocked: Vec<str>
+    pub all_blocks_done: bool
+    pub streak: u64
+    pub day: str
+    pub quest_id: str
+    pub activity: Vec<DayCount>
+    pub frozen_days: Vec<str>
+}
+
+@derive(std.Json)
+pub struct GameEventOut {
+    pub duplicate: bool
+    pub event_type: str
+    pub xp_gained: i64
+    pub base_xp: i64
+    pub multiplier: f64
+    pub next_xp: u64
+    pub next_daily_xp: u64
+    pub combo: u64
+    pub best_combo: u64
+    pub combo_broken: bool
+    pub combo_milestone: u64
+    pub leveled_up: bool
+    pub new_level: LevelInfo
+    pub daily_goal_hit: bool
+    pub freeze_earned: bool
+    pub next_freezes: u64
+    pub is_perfect: bool
+    pub is_negative: bool
+    pub new_achievements: Vec<str>
+    pub unlocked_achievements: Vec<str>
+    pub newly_completed_quests: Vec<str>
+}
+
+@derive(std.Json)
+pub struct ComboOut {
+    pub multiplier: f64
+}
+
+@derive(std.Json)
+pub struct ThresholdOut {
+    pub threshold: u64
+}
+
+pub fn level_threshold(level: u64) -> u64 {
+    let total: u64 = 0
+    if level <= 1 { return 0 }
+    for lv in 1..level {
+        total += 100 + (lv - 1) * 50
+    }
+    total
+}
+
+fn rank_for_level(level: u64) -> str {
+    if level >= 16 { return "Janulus" }
+    if level >= 12 { return "Pol\u{00ed}glota" }
+    if level >= 9 { return "Fluido" }
+    if level >= 7 { return "Conversador" }
+    if level >= 5 { return "Constructor" }
+    if level >= 3 { return "Explorador" }
+    "Aprendiz"
+}
+
+pub fn get_level_info(xp_in: i64) -> LevelInfo {
+    let safe_xp: u64 = if xp_in > 0 { xp_in.to_u64() } else { 0 }
+    let level: u64 = 1
+    while level < 100 && safe_xp >= level_threshold(level + 1) {
+        level += 1
+    }
+    let current_floor = level_threshold(level)
+    let next_floor = level_threshold(level + 1)
+    let span = if next_floor > current_floor { next_floor - current_floor } else { 1 }
+    let into_level = if safe_xp > current_floor { safe_xp - current_floor } else { 0 }
+    let pct_raw = ((into_level.to_f64() / span.to_f64()) * 100.0 + 0.5).to_u64()
+    LevelInfo {
+        level: level,
+        rank: rank_for_level(level),
+        xp: safe_xp,
+        into_level: into_level,
+        span: span,
+        next_floor: next_floor,
+        pct: if pct_raw > 100 { 100 } else { pct_raw },
+    }
+}
+
+pub fn get_combo_multiplier(combo: u64) -> f64 {
+    if combo >= 10 { return 2.0 }
+    if combo >= 5 { return 1.5 }
+    1.0
+}
+
+pub fn base_xp_for_event(event_type: str) -> i64 {
+    if event_type == "phrase:again" { return 2 }
+    if event_type == "phrase:good" { return 10 }
+    if event_type == "phrase:easy" { return 15 }
+    if event_type == "listening:again" { return 2 }
+    if event_type == "listening:good" { return 12 }
+    if event_type == "listening:easy" { return 18 }
+    if event_type == "dictation:perfect" { return 25 }
+    if event_type == "wb:wrong" { return 2 }
+    if event_type == "wb:correct" { return 12 }
+    if event_type == "vocab:review" { return 10 }
+    if event_type == "speaking:turn" { return 10 }
+    if event_type == "speaking:feedback" { return 25 }
+    if event_type == "exam:complete" { return 100 }
+    if event_type == "block:complete" { return 30 }
+    0
+}
+
+fn contains_str(list: [str], needle: str) -> bool {
+    for item in list {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn build_quest(id: str, title: str, desc: str, target: u64, xp: u64, metric: str, accent: str, tab: str, value: u64, claimed: [str]) -> QuestStatus {
+    let progress = if value < target { value } else { target }
+    let pct_raw = ((progress.to_f64() / target.to_f64()) * 100.0 + 0.5).to_u64()
+    QuestStatus {
+        id: id.clone(),
+        title: title.clone(),
+        desc: desc.clone(),
+        target: target,
+        xp: xp,
+        metric: metric.clone(),
+        accent: accent.clone(),
+        action_tab: tab.clone(),
+        progress: progress,
+        done: progress >= target,
+        claimed: contains_str(claimed, id),
+        pct: if pct_raw > 100 { 100 } else { pct_raw },
+    }
+}
+
+pub fn get_daily_quests(day: str, counts: QuestCounts, claimed: [str], chest_claimed: bool) -> DailyQuestsOut {
+    let q0 = build_quest("practice_5", "Calent\u{00e1} el motor", "Calific\u{00e1} 5 frases en Pr\u{00e1}ctica", 5, 25, "practice", "sky", "practice", counts.practice, claimed)
+    let q1 = build_quest("listen_3", "O\u{00ed}do fino", "Complet\u{00e1} 3 chequeos de O\u{00ed}do", 3, 30, "listening", "green", "listening", counts.listening, claimed)
+    let q2 = build_quest("active_3", "Constructor activo", "Sum\u{00e1} 3 \u{00ed}tems en Estudio o Habla", 3, 30, "active", "amber", "study", counts.active, claimed)
+    let all_done = q0.done && q1.done && q2.done
+    let all_claimed = q0.claimed && q1.claimed && q2.claimed
+    DailyQuestsOut {
+        day: day.clone(),
+        quests: [q0, q1, q2],
+        all_done: all_done,
+        all_claimed: all_claimed,
+        chest_ready: all_done && !chest_claimed,
+        chest_claimed: chest_claimed,
+    }
+}
+
+fn eval_achievements(
+    next_xp: u64,
+    best_combo: u64,
+    perfect_dictations: u64,
+    speaking_total: u64,
+    chests_total: u64,
+    daily_goal_hit: bool,
+    all_blocks_done: bool,
+    streak: u64,
+    existing: [str],
+) -> (Vec<str>, Vec<str>) {
+    let unlocked: Vec<str> = []
+    for item in existing {
+        unlocked.push(item.clone())
+    }
+    let newly: Vec<str> = []
+    if next_xp > 0 && !contains_str(unlocked, "first_xp") { unlocked.push("first_xp"); newly.push("first_xp") }
+    if best_combo >= 5 && !contains_str(unlocked, "combo_5") { unlocked.push("combo_5"); newly.push("combo_5") }
+    if best_combo >= 10 && !contains_str(unlocked, "combo_10") { unlocked.push("combo_10"); newly.push("combo_10") }
+    if perfect_dictations >= 1 && !contains_str(unlocked, "perfect_ear") { unlocked.push("perfect_ear"); newly.push("perfect_ear") }
+    if speaking_total >= 1 && !contains_str(unlocked, "voice_on") { unlocked.push("voice_on"); newly.push("voice_on") }
+    if daily_goal_hit && !contains_str(unlocked, "daily_goal") { unlocked.push("daily_goal"); newly.push("daily_goal") }
+    if chests_total >= 1 && !contains_str(unlocked, "chest_1") { unlocked.push("chest_1"); newly.push("chest_1") }
+    if all_blocks_done && !contains_str(unlocked, "all_blocks") { unlocked.push("all_blocks"); newly.push("all_blocks") }
+    if streak >= 3 && !contains_str(unlocked, "streak_3") { unlocked.push("streak_3"); newly.push("streak_3") }
+    if streak >= 7 && !contains_str(unlocked, "streak_7") { unlocked.push("streak_7"); newly.push("streak_7") }
+    if next_xp >= 500 && !contains_str(unlocked, "xp_500") { unlocked.push("xp_500"); newly.push("xp_500") }
+    if next_xp >= 1000 && !contains_str(unlocked, "xp_1000") { unlocked.push("xp_1000"); newly.push("xp_1000") }
+    (unlocked, newly)
+}
+
+fn is_combo_milestone(c: u64) -> bool {
+    c == 5 || c == 10 || c == 15 || c == 20 || c == 30 || c == 50
+}
+
+pub fn eval_game_event(req: GameCalcReq) -> GameEventOut {
+    let t = req.event_type.clone()
+    let prev_info = get_level_info(req.xp)
+    if t == "block:complete" && !req.block_id.is_empty() && contains_str(req.claimed_blocks, req.block_id) {
+        return GameEventOut {
+            duplicate: true,
+            event_type: t,
+            xp_gained: 0,
+            base_xp: 0,
+            multiplier: 1.0,
+            next_xp: if req.xp > 0 { req.xp.to_u64() } else { 0 },
+            next_daily_xp: req.daily_xp,
+            combo: req.combo,
+            best_combo: req.best_combo,
+            combo_broken: false,
+            combo_milestone: 0,
+            leveled_up: false,
+            new_level: prev_info,
+            daily_goal_hit: false,
+            freeze_earned: false,
+            next_freezes: req.freezes,
+            is_perfect: false,
+            is_negative: false,
+            new_achievements: [],
+            unlocked_achievements: [],
+            newly_completed_quests: [],
+        }
+    }
+    let is_negative = t == "phrase:again" || t == "listening:again" || t == "wb:wrong"
+    let is_neutral = t == "block:complete" || t == "vocab:review" || t == "speaking:turn" || t == "speaking:feedback" || t == "exam:complete" || t == "quest:claim" || t == "chest:daily"
+    let combo_broken = (is_negative || !req.success) && req.combo >= 3
+    let next_combo: u64 = if is_negative || !req.success {
+        0
+    } else if is_neutral {
+        req.combo
+    } else {
+        req.combo + 1
+    }
+    let mult = if is_negative || t == "quest:claim" || t == "chest:daily" { 1.0 } else { get_combo_multiplier(next_combo) }
+    let base_xp: i64 = if req.event_xp >= 0 { req.event_xp } else { base_xp_for_event(t) }
+    let xp_gained: i64 = if is_negative {
+        base_xp
+    } else {
+        round_u64(base_xp.to_f64() * mult).to_i64()
+    }
+    let combo_milestone: u64 = if !is_negative && next_combo > req.combo && is_combo_milestone(next_combo) {
+        next_combo
+    } else {
+        0
+    }
+    let next_xp_i = req.xp + xp_gained
+    let next_xp: u64 = if next_xp_i > 0 { next_xp_i.to_u64() } else { 0 }
+    let next_daily_xp = req.daily_xp + (if xp_gained > 0 { xp_gained.to_u64() } else { 0 })
+    let goal = if req.daily_goal_xp > 0 { req.daily_goal_xp } else { DAILY_XP_GOAL }
+    let daily_goal_hit = !req.goal_celebrated && next_daily_xp >= goal
+    let freeze_earned = daily_goal_hit && req.freezes < MAX_FREEZES
+    let next_freezes = if freeze_earned { req.freezes + 1 } else { req.freezes }
+    let best_combo = if next_combo > req.best_combo { next_combo } else { req.best_combo }
+    let next_info = get_level_info(next_xp.to_i64())
+    let leveled_up = next_info.level > prev_info.level
+    let pair = eval_achievements(
+        next_xp,
+        best_combo,
+        req.perfect_dictations,
+        req.speaking_total,
+        req.chests_total,
+        daily_goal_hit || next_daily_xp >= goal,
+        req.all_blocks_done,
+        req.streak,
+        req.unlocked,
+    )
+    GameEventOut {
+        duplicate: false,
+        event_type: t.clone(),
+        xp_gained: xp_gained,
+        base_xp: base_xp,
+        multiplier: mult,
+        next_xp: next_xp,
+        next_daily_xp: next_daily_xp,
+        combo: next_combo,
+        best_combo: best_combo,
+        combo_broken: combo_broken,
+        combo_milestone: combo_milestone,
+        leveled_up: leveled_up,
+        new_level: next_info,
+        daily_goal_hit: daily_goal_hit,
+        freeze_earned: freeze_earned,
+        next_freezes: next_freezes,
+        is_perfect: t == "dictation:perfect",
+        is_negative: is_negative,
+        new_achievements: pair.1,
+        unlocked_achievements: pair.0,
+        newly_completed_quests: [],
+    }
+}
+
+pub fn check_streak_freeze(freezes: u64, activity: [DayCount], frozen_days: [str], today: str) -> FreezeCheckOut {
+    if freezes == 0 || !is_valid_day_key(today) {
+        return FreezeCheckOut { used: false, frozen_day: "", freezes: freezes }
+    }
+    let ed = day_key_to_epoch_day(today)
+    let y_key = civil_from_days(ed - 1)
+    let t2_key = civil_from_days(ed - 2)
+    if contains_str(frozen_days, y_key) {
+        return FreezeCheckOut { used: false, frozen_day: "", freezes: freezes }
+    }
+    let y_count: u64 = 0
+    let t2_count: u64 = 0
+    for row in activity {
+        if row.day == y_key { y_count = row.count }
+        if row.day == t2_key { t2_count = row.count }
+    }
+    if y_count == 0 && t2_count > 0 {
+        return FreezeCheckOut { used: true, frozen_day: y_key, freezes: freezes - 1 }
+    }
+    FreezeCheckOut { used: false, frozen_day: "", freezes: freezes }
+}
+
+pub fn safe_game(doc: [u8]) -> str {
+    let decoded: Option<GameCalcReq> = try {
+        Option.Some { value: std.json.decode_bytes<GameCalcReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "threshold" {
+                std.json.encode(ThresholdOut { threshold: level_threshold(req.level) })
+            } else if req.op == "level" {
+                std.json.encode(get_level_info(req.xp))
+            } else if req.op == "combo" {
+                std.json.encode(ComboOut { multiplier: get_combo_multiplier(req.combo) })
+            } else if req.op == "quests" {
+                std.json.encode(get_daily_quests(req.day, req.counts, req.claimed_quests, req.chest_claimed))
+            } else if req.op == "event" {
+                std.json.encode(eval_game_event(req))
+            } else if req.op == "freeze" {
+                std.json.encode(check_streak_freeze(req.freezes, req.activity, req.frozen_days, req.day))
+            } else {
+                error_json("operaci\u{00f3}n de gamification desconocida")
+            }
+        }
+        .None => error_json("JSON de gamification inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_game")
+pub fn janulus_game(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_game(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "gamification levels, ranks, and combo multipliers" {
+    assert level_threshold(1) == 0
+    assert level_threshold(2) == 100
+    assert level_threshold(3) == 250
+    let info = get_level_info(260)
+    assert info.level == 3
+    assert info.rank == "Explorador"
+    assert get_combo_multiplier(4) == 1.0
+    assert get_combo_multiplier(5) == 1.5
+    assert get_combo_multiplier(10) == 2.0
+}
+
+test "gamification streak freeze protects a single missed day" {
+    let act: Vec<DayCount> = [DayCount { day: "2026-12-25", count: 5 }]
+    let res = check_streak_freeze(1, act, [], "2026-12-27")
+    assert res.used
+    assert res.frozen_day == "2026-12-26"
+    assert res.freezes == 0
+
+    let none_left = check_streak_freeze(0, act, [], "2026-12-27")
+    assert !none_left.used
+}
+
+test "gamification blocks duplicate block reward and detects daily goal" {
+    let dup = eval_game_event(GameCalcReq {
+        op: "event", xp: 50, level: 1, combo: 0, prev_combo: 0, event_type: "block:complete",
+        success: true, event_xp: -1, block_id: "srs", claimed_blocks: ["srs"], claimed_quests: [],
+        chest_claimed: false, daily_xp: 0, daily_goal_xp: 100, goal_celebrated: false,
+        counts: QuestCounts { practice: 0, listening: 0, active: 0 }, freezes: 1, best_combo: 0,
+        perfect_dictations: 0, speaking_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
+        streak: 1, day: "2026-12-27", quest_id: "", activity: [], frozen_days: [],
+    })
+    assert dup.duplicate
+    assert dup.xp_gained == 0
+
+    let hit = eval_game_event(GameCalcReq {
+        op: "event", xp: 90, level: 1, combo: 4, prev_combo: 4, event_type: "phrase:good",
+        success: true, event_xp: -1, block_id: "", claimed_blocks: [], claimed_quests: [],
+        chest_claimed: false, daily_xp: 90, daily_goal_xp: 100, goal_celebrated: false,
+        counts: QuestCounts { practice: 4, listening: 0, active: 0 }, freezes: 1, best_combo: 4,
+        perfect_dictations: 0, speaking_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
+        streak: 3, day: "2026-12-27", quest_id: "", activity: [], frozen_days: [],
+    })
+    assert hit.combo == 5
+    assert hit.xp_gained == 15
+    assert hit.daily_goal_hit
+    assert hit.freeze_earned
+    assert hit.leveled_up
+}

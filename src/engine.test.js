@@ -1,10 +1,15 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import { diffDictation } from './listening.js'
 import { reviewItem } from './srs.js'
 
 const WASM_PATH = resolve(import.meta.dir, 'engine/janulus_engine.wasm')
+
+beforeAll(async () => {
+  await initEngine(readFileSync(WASM_PATH))
+})
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
@@ -45,6 +50,10 @@ describe('Blood 0.0.25 WASM engine v0.3.0 parity', () => {
     expect(typeof e.janulus_generate_v2).toBe('function')
     expect(typeof e.janulus_diff).toBe('function')
     expect(typeof e.janulus_srs_next).toBe('function')
+    expect(typeof e.janulus_strands).toBe('function')
+    expect(typeof e.janulus_coach).toBe('function')
+    expect(typeof e.janulus_game).toBe('function')
+    expect(typeof e.janulus_srs).toBe('function')
 
     const plan = callWasm(e, 'janulus_generate_v2', {
       subjects: [

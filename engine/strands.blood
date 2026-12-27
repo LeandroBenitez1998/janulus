@@ -1,0 +1,402 @@
+namespace janulus_engine
+
+// ── Paul Nation's Four Strands (real-time tracker math) ──────────────────────
+
+const MAX_TICK_SECONDS: i64 = 30
+
+@derive(std.Json)
+pub struct StrandBuckets {
+    pub input: u64
+    pub output: u64
+    pub focus: u64
+    pub fluency: u64
+}
+
+@derive(std.Json)
+pub struct DailyStrandEntry {
+    pub day: str
+    pub buckets: StrandBuckets
+}
+
+@derive(std.Json)
+pub struct StrandsState {
+    pub version: u64
+    pub seconds: StrandBuckets
+    pub daily: Vec<DailyStrandEntry>
+    pub updated_at: f64
+}
+
+@derive(std.Json)
+pub struct ResolveStrandReq {
+    pub tab: str
+    pub practice_mode: str
+    pub listening_mode: str
+    pub speaking_mode: str
+    pub study_subtab: str
+    pub exam_activity: str
+}
+
+@derive(std.Json)
+pub struct StrandItemOut {
+    pub id: str
+    pub label: str
+    pub detail: str
+    pub accent: str
+    pub tab: str
+    pub cta: str
+    pub seconds: u64
+    pub minutes: f64
+    pub formatted_time: str
+    pub pct: u64
+}
+
+@derive(std.Json)
+pub struct StrandsReport {
+    pub scope: str
+    pub is_real_time: bool
+    pub total_seconds: u64
+    pub total_minutes: f64
+    pub formatted_total: str
+    pub strands: Vec<StrandItemOut>
+    pub weakest: StrandItemOut
+}
+
+@derive(std.Json)
+pub struct StrandsReq {
+    pub op: str
+    pub state: StrandsState
+    pub strand: str
+    pub delta_seconds: i64
+    pub day: str
+    pub now_ms: f64
+    pub scope: str
+    pub buckets: StrandBuckets
+    pub seconds: u64
+    pub resolve: ResolveStrandReq
+}
+
+@derive(std.Json)
+pub struct ResolveStrandReply {
+    pub strand: str
+}
+
+@derive(std.Json)
+pub struct FormatDurationReply {
+    pub formatted: str
+}
+
+pub fn empty_buckets() -> StrandBuckets {
+    StrandBuckets { input: 0, output: 0, focus: 0, fluency: 0 }
+}
+
+pub fn buckets_sum(b: StrandBuckets) -> u64 {
+    b.input + b.output + b.focus + b.fluency
+}
+
+pub fn is_valid_day_key(s: str) -> bool {
+    if s.len() != 10 { return false }
+    if s.byte(4) != '-' || s.byte(7) != '-' { return false }
+    for i in 0..10u64 {
+        if i == 4 || i == 7 { continue }
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+pub fn is_valid_strand(s: str) -> bool {
+    s == "input" || s == "output" || s == "focus" || s == "fluency"
+}
+
+pub fn resolve_active_strand_code(r: ResolveStrandReq) -> str {
+    if r.tab == "practice" {
+        if r.practice_mode == "cloze" { return "focus" }
+        if r.practice_mode == "read" { return "fluency" }
+        return "output"
+    }
+    if r.tab == "listening" {
+        if r.listening_mode == "shadowing" { return "fluency" }
+        return "input"
+    }
+    if r.tab == "speaking" {
+        if r.speaking_mode == "ielts-models" { return "input" }
+        if r.speaking_mode == "errors" { return "focus" }
+        return "output"
+    }
+    if r.tab == "study" {
+        return "focus"
+    }
+    if r.tab == "exams" {
+        if r.exam_activity == "listening" || r.exam_activity == "reading" { return "input" }
+        if r.exam_activity == "writing" || r.exam_activity == "speaking" || r.exam_activity == "stage" {
+            return "output"
+        }
+        return ""
+    }
+    ""
+}
+
+pub fn normalize_strands_state(raw: StrandsState) -> StrandsState {
+    let kept: Vec<DailyStrandEntry> = []
+    for entry in raw.daily {
+        if is_valid_day_key(entry.day) && buckets_sum(entry.buckets) > 0 {
+            kept.push(DailyStrandEntry { day: entry.day.clone(), buckets: entry.buckets.clone() })
+        }
+    }
+    StrandsState {
+        version: 1,
+        seconds: raw.seconds.clone(),
+        daily: kept,
+        updated_at: if raw.updated_at > 0.0 { raw.updated_at } else { 0.0 },
+    }
+}
+
+pub fn bump_bucket(b: StrandBuckets, strand: str, add: u64) -> StrandBuckets {
+    StrandBuckets {
+        input: if strand == "input" { b.input + add } else { b.input },
+        output: if strand == "output" { b.output + add } else { b.output },
+        focus: if strand == "focus" { b.focus + add } else { b.focus },
+        fluency: if strand == "fluency" { b.fluency + add } else { b.fluency },
+    }
+}
+
+pub fn add_strand_seconds(raw: StrandsState, strand: str, delta_seconds: i64, day: str, now_ms: f64) -> StrandsState {
+    let base = normalize_strands_state(raw)
+    if !is_valid_strand(strand) || delta_seconds <= 0 {
+        return base
+    }
+    let clamped: i64 = if delta_seconds > MAX_TICK_SECONDS { MAX_TICK_SECONDS } else { delta_seconds }
+    let add = clamped.to_u64()
+    let next_daily: Vec<DailyStrandEntry> = []
+    let found = false
+    for entry in base.daily {
+        if entry.day == day {
+            found = true
+            next_daily.push(DailyStrandEntry {
+                day: entry.day.clone(),
+                buckets: bump_bucket(entry.buckets, strand, add),
+            })
+        } else {
+            next_daily.push(entry.clone())
+        }
+    }
+    if !found && is_valid_day_key(day) {
+        next_daily.push(DailyStrandEntry {
+            day: day.clone(),
+            buckets: bump_bucket(empty_buckets(), strand, add),
+        })
+    }
+    StrandsState {
+        version: 1,
+        seconds: bump_bucket(base.seconds, strand, add),
+        daily: next_daily,
+        updated_at: now_ms,
+    }
+}
+
+pub fn compute_percentages(b: StrandBuckets) -> StrandBuckets {
+    let total = buckets_sum(b)
+    if total == 0 {
+        return empty_buckets()
+    }
+    let vals: [u64; 4] = [b.input, b.output, b.focus, b.fluency]
+    let total_f = total.to_f64()
+    let floors: [u64; 4] = [0, 0, 0, 0]
+    let fracs: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let floor_sum: u64 = 0
+    for i in 0..4u64 {
+        let exact = (vals[i].to_f64() / total_f) * 100.0
+        let fl = exact.to_u64()
+        floors[i] = fl
+        fracs[i] = exact - fl.to_f64()
+        floor_sum += fl
+    }
+    let used: [bool; 4] = [false, false, false, false]
+    let rem = if 100 > floor_sum { 100 - floor_sum } else { 0 }
+    for _ in 0..rem {
+        let best_idx: u64 = 0
+        let best_frac: f64 = -1.0
+        for i in 0..4u64 {
+            if !used[i] && fracs[i] > best_frac {
+                best_frac = fracs[i]
+                best_idx = i
+            }
+        }
+        used[best_idx] = true
+        floors[best_idx] += 1
+    }
+    StrandBuckets { input: floors[0], output: floors[1], focus: floors[2], fluency: floors[3] }
+}
+
+pub fn format_strand_duration(seconds: u64) -> str {
+    if seconds == 0 { return "0 min" }
+    if seconds < 60 { return "$seconds s" }
+    let mins = seconds / 60
+    if mins < 60 { return "$mins min" }
+    let hours = mins / 60
+    let rem = mins % 60
+    if rem > 0 {
+        let rem_str = if rem < 10 { "0$rem" } else { "$rem" }
+        return "$hours h $rem_str min"
+    }
+    "$hours h"
+}
+
+fn round_tenths(seconds: u64) -> f64 {
+    let tenths = ((seconds.to_f64() / 60.0) * 10.0 + 0.5).to_u64()
+    tenths.to_f64() / 10.0
+}
+
+fn make_strand_out(id: str, label: str, detail: str, accent: str, tab: str, cta: str, secs: u64, pct: u64) -> StrandItemOut {
+    StrandItemOut {
+        id: id.clone(),
+        label: label.clone(),
+        detail: detail.clone(),
+        accent: accent.clone(),
+        tab: tab.clone(),
+        cta: cta.clone(),
+        seconds: secs,
+        minutes: round_tenths(secs),
+        formatted_time: format_strand_duration(secs),
+        pct: pct,
+    }
+}
+
+pub fn compute_four_strands_from_time(raw: StrandsState, scope: str, day: str) -> StrandsReport {
+    let safe = normalize_strands_state(raw)
+    let active = if scope == "today" {
+        let found = empty_buckets()
+        for entry in safe.daily {
+            if entry.day == day { found = entry.buckets.clone() }
+        }
+        found
+    } else {
+        safe.seconds
+    }
+    let total = buckets_sum(active)
+    let pcts = compute_percentages(active)
+    let s0 = make_strand_out(
+        "input",
+        "Input comprensible",
+        "O\u{00ed}do, clips, IELTS Audio, Modelos y Reading",
+        "green",
+        "listening",
+        "Ir a O\u{00ed}do",
+        active.input,
+        pcts.input,
+    )
+    let s1 = make_strand_out(
+        "output",
+        "Output / Producci\u{00f3}n",
+        "Habla, Writing y Pr\u{00e1}ctica ES \u{2192} EN",
+        "violet",
+        "speaking",
+        "Ir a Habla",
+        active.output,
+        pcts.output,
+    )
+    let s2 = make_strand_out(
+        "focus",
+        "Foco en la forma",
+        "Gram\u{00e1}tica, Workbook, Vocab, Hueco y Mis errores",
+        "amber",
+        "study",
+        "Ir a Estudio",
+        active.focus,
+        pcts.focus,
+    )
+    let s3 = make_strand_out(
+        "fluency",
+        "Fluidez y velocidad",
+        "Leer / Shadowing en voz alta y drill de O\u{00ed}do",
+        "sky",
+        "practice",
+        "Ir a Pr\u{00e1}ctica",
+        active.fluency,
+        pcts.fluency,
+    )
+    let items: Vec<StrandItemOut> = [s0.clone(), s1.clone(), s2.clone(), s3.clone()]
+    let weakest = s0
+    for i in 1..4u64 {
+        let cand = items[i].clone()
+        if cand.seconds < weakest.seconds || (cand.seconds == weakest.seconds && cand.pct < weakest.pct) {
+            weakest = cand
+        }
+    }
+    StrandsReport {
+        scope: if scope == "today" { "today" } else { "all" },
+        is_real_time: true,
+        total_seconds: total,
+        total_minutes: round_tenths(total),
+        formatted_total: format_strand_duration(total),
+        strands: items,
+        weakest: weakest,
+    }
+}
+
+pub fn safe_strands(doc: [u8]) -> str {
+    let decoded: Option<StrandsReq> = try {
+        Option.Some { value: std.json.decode_bytes<StrandsReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "resolve" {
+                std.json.encode(ResolveStrandReply { strand: resolve_active_strand_code(req.resolve) })
+            } else if req.op == "normalize" {
+                std.json.encode(normalize_strands_state(req.state))
+            } else if req.op == "add" {
+                std.json.encode(add_strand_seconds(req.state, req.strand, req.delta_seconds, req.day, req.now_ms))
+            } else if req.op == "pct" {
+                std.json.encode(compute_percentages(req.buckets))
+            } else if req.op == "format" {
+                std.json.encode(FormatDurationReply { formatted: format_strand_duration(req.seconds) })
+            } else if req.op == "report" {
+                std.json.encode(compute_four_strands_from_time(req.state, req.scope, req.day))
+            } else {
+                error_json("operaci\u{00f3}n de strands desconocida")
+            }
+        }
+        .None => error_json("JSON de strands inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_strands")
+pub fn janulus_strands(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_strands(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "strands resolve maps real views and excludes meta tabs" {
+    assert resolve_active_strand_code(ResolveStrandReq {
+        tab: "practice", practice_mode: "recall", listening_mode: "", speaking_mode: "", study_subtab: "", exam_activity: "",
+    }) == "output"
+    assert resolve_active_strand_code(ResolveStrandReq {
+        tab: "practice", practice_mode: "cloze", listening_mode: "", speaking_mode: "", study_subtab: "", exam_activity: "",
+    }) == "focus"
+    assert resolve_active_strand_code(ResolveStrandReq {
+        tab: "listening", practice_mode: "", listening_mode: "shadowing", speaking_mode: "", study_subtab: "", exam_activity: "",
+    }) == "fluency"
+    assert resolve_active_strand_code(ResolveStrandReq {
+        tab: "exams", practice_mode: "", listening_mode: "", speaking_mode: "", study_subtab: "", exam_activity: "",
+    }) == ""
+    assert resolve_active_strand_code(ResolveStrandReq {
+        tab: "today", practice_mode: "", listening_mode: "", speaking_mode: "", study_subtab: "", exam_activity: "",
+    }) == ""
+}
+
+test "strands add clamps sleep spikes and percentages sum to 100" {
+    let base = StrandsState { version: 1, seconds: empty_buckets(), daily: [], updated_at: 0.0 }
+    let next = add_strand_seconds(base, "input", 120, "2026-12-27", 1000.0)
+    assert next.seconds.input == 30
+    assert next.daily.len() == 1
+    assert next.daily[0].buckets.input == 30
+
+    let pcts = compute_percentages(StrandBuckets { input: 1, output: 1, focus: 1, fluency: 0 })
+    assert pcts.input + pcts.output + pcts.focus + pcts.fluency == 100
+    assert format_strand_duration(0) == "0 min"
+    assert format_strand_duration(45) == "45 s"
+    assert format_strand_duration(3900) == "1 h 05 min"
+}

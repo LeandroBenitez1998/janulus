@@ -1,39 +1,63 @@
 import wasmUrl from './engine/janulus_engine.wasm?url'
 
 let enginePromise = null
+let cachedExports = null
 let cachedOutCap = 1 << 18 // 256 KB avoids double-execution on default 1296-phrase matrices
 
-/** Instancia el módulo WASM escrito en Blood (engine/main.blood). */
-function loadEngine() {
-  if (!enginePromise) {
+function validateExports(exports) {
+  if (typeof exports.__wasm_call_ctors === 'function') exports.__wasm_call_ctors()
+  if (
+    !exports.janulus_generate ||
+    !exports.janulus_generate_v2 ||
+    !exports.janulus_diff ||
+    !exports.janulus_srs_next ||
+    !exports.janulus_strands ||
+    !exports.janulus_coach ||
+    !exports.janulus_game ||
+    !exports.janulus_srs ||
+    !exports.blood_alloc ||
+    !exports.blood_free
+  ) {
+    throw new Error('El módulo Blood no expone la ABI v0.4 esperada')
+  }
+  return exports
+}
+
+/** Instancia el módulo WASM escrito en Blood (engine/*.blood). */
+function loadEngine(wasmBytes = null) {
+  if (cachedExports) return Promise.resolve(cachedExports)
+  if (!enginePromise || wasmBytes) {
     enginePromise = (async () => {
-      const response = await fetch(wasmUrl)
-      const bytes = await response.arrayBuffer()
-      const { instance } = await WebAssembly.instantiate(bytes, {})
-      const e = instance.exports
-      if (typeof e.__wasm_call_ctors === 'function') e.__wasm_call_ctors()
-      if (
-        !e.janulus_generate ||
-        !e.janulus_generate_v2 ||
-        !e.janulus_diff ||
-        !e.janulus_srs_next ||
-        !e.blood_alloc ||
-        !e.blood_free
-      ) {
-        throw new Error('El módulo Blood no expone la ABI v0.3 esperada')
+      let bytes = wasmBytes
+      if (!bytes) {
+        const response = await fetch(wasmUrl)
+        bytes = await response.arrayBuffer()
       }
-      return e
+      const { instance } = await WebAssembly.instantiate(bytes, {})
+      cachedExports = validateExports(instance.exports)
+      return cachedExports
     })()
   }
   return enginePromise
 }
 
+/** Inicializa el motor Blood antes del render para permitir llamadas síncronas. */
+export async function initEngine(wasmBytes = null) {
+  return loadEngine(wasmBytes)
+}
+
+export function isEngineReady() {
+  return cachedExports !== null
+}
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-async function invokeJson(fnName, payload) {
-  const e = await loadEngine()
+function runJsonCall(e, fnName, payload) {
   const fn = e[fnName]
+  if (typeof fn !== 'function') {
+    throw new Error(`Blood: función no exportada (${fnName})`)
+  }
   const input = encoder.encode(JSON.stringify(payload))
   const inLen = Math.max(input.length, 1)
   const inPtr = e.blood_alloc(inLen, 1) >>> 0
@@ -59,12 +83,25 @@ async function invokeJson(fnName, payload) {
 
     const json = decoder.decode(new Uint8Array(e.memory.buffer, outPtr, needed))
     const data = JSON.parse(json)
-    if (data.error) throw new Error(`Blood: ${data.error}`)
+    if (data && typeof data === 'object' && data.error) throw new Error(`Blood: ${data.error}`)
     return data
   } finally {
     if (outPtr) e.blood_free(outPtr, outCap)
     e.blood_free(inPtr, inLen)
   }
+}
+
+/** Invocación síncrona al motor Blood/WASM (requiere initEngine() previo). */
+export function invokeJsonSync(fnName, payload) {
+  if (!cachedExports) {
+    throw new Error('El motor Blood aún no está inicializado; llamá a initEngine() primero.')
+  }
+  return runJsonCall(cachedExports, fnName, payload)
+}
+
+async function invokeJson(fnName, payload) {
+  const e = await loadEngine()
+  return runJsonCall(e, fnName, payload)
 }
 
 /** ABI v1: sujeto × modal × acción (solo afirmativas). */

@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import {
   buildDailyPlan,
   computeStreak,
@@ -8,6 +11,10 @@ import {
   todayKey,
   toggleBlockDone,
 } from './coach.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 describe('coach engine', () => {
   test('computeStreak counts consecutive active days including ending yesterday', () => {

@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import { checkAnswer } from './data.js'
 import {
   enrollItem,
@@ -11,6 +14,10 @@ import {
   reviewItem,
   suggestGrade,
 } from './srs.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 const DAY = 24 * 60 * 60 * 1000
 

@@ -1,3 +1,4 @@
+import { invokeJsonSync } from './engine.js'
 import { chatOllama, loadOllamaModel, loadOllamaUrl } from './ollama.js'
 import { getDueItems, getSrsSummary } from './srs.js'
 
@@ -21,9 +22,33 @@ function emptyState() {
   return {
     dailyGoal: DAILY_GOAL,
     sessionMode: 'deep',
-    activity: {}, // { 'YYYY-MM-DD': number }
-    doneBlocks: {}, // { 'YYYY-MM-DD': ['srs', 'base', 'listen', 'speak'] }
-    lastBriefing: null, // { day, text, model }
+    activity: {},
+    doneBlocks: {},
+    lastBriefing: null,
+  }
+}
+
+function activityToList(activity = {}) {
+  return Object.entries(activity || {})
+    .filter(([day, count]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number(count) > 0)
+    .map(([day, count]) => ({ day, count: Math.floor(Number(count)) }))
+}
+
+function basePlanInput() {
+  return {
+    day: '',
+    active_level: 'A1',
+    session_mode: 'deep',
+    daily_goal: DAILY_GOAL,
+    activity: [],
+    done_blocks: [],
+    due_total: 0,
+    listening_due: 0,
+    known_total: 0,
+    has_topic: false,
+    current_topic: { id: '', title: '' },
+    has_error: false,
+    recent_error: { better: '', why_es: '' },
   }
 }
 
@@ -78,32 +103,31 @@ export function toggleBlockDone(state, blockId, now = new Date()) {
   }
 }
 
+/** Streak computation delegated to Blood/WASM (exact Gregorian civil day math). */
 export function computeStreak(activity = {}, now = new Date()) {
-  let streak = 0
-  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  // If today has 0 reps yet, still count consecutive streak ending yesterday.
-  if (!Number(activity[todayKey(cursor)] || 0)) {
-    cursor.setDate(cursor.getDate() - 1)
-  }
-  while (Number(activity[todayKey(cursor)] || 0) > 0) {
-    streak += 1
-    cursor.setDate(cursor.getDate() - 1)
-    if (streak > 3650) break
-  }
-  return streak
+  const res = invokeJsonSync('janulus_coach', {
+    op: 'streak',
+    day: todayKey(now),
+    activity: activityToList(activity),
+    plan: basePlanInput(),
+  })
+  return res.streak
 }
 
 export function getLastSevenDays(activity = {}, now = new Date()) {
-  const labels = ['D', 'L', 'M', 'X', 'J', 'V', 'S']
-  const out = []
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
-    const key = todayKey(d)
-    const count = Number(activity[key] || 0)
-    const level = count === 0 ? 0 : count < 5 ? 1 : count < 12 ? 2 : count < 20 ? 3 : 4
-    out.push({ key, label: labels[d.getDay()], count, level, isToday: i === 0 })
-  }
-  return out
+  const res = invokeJsonSync('janulus_coach', {
+    op: 'week',
+    day: todayKey(now),
+    activity: activityToList(activity),
+    plan: basePlanInput(),
+  })
+  return res.week.map((slot) => ({
+    key: slot.key,
+    label: slot.label,
+    count: slot.count,
+    level: slot.level,
+    isToday: slot.is_today,
+  }))
 }
 
 export function buildDailyPlan({
@@ -116,7 +140,6 @@ export function buildDailyPlan({
   now = new Date(),
 }) {
   const day = todayKey(now)
-  const doneSet = new Set(coachState?.doneBlocks?.[day] || [])
   const summary = getSrsSummary(srs, now.getTime())
   const due = getDueItems(srs, null, now.getTime())
   const levelInfo = curriculum?.levels?.[activeLevel]
@@ -127,103 +150,73 @@ export function buildDailyPlan({
       : curriculum?.topics?.[topicIds[0]]) || null
   const recentError = errorLog[0] || null
 
-  const mode = SESSION_MODES[coachState?.sessionMode] || SESSION_MODES.deep
-  const blocks = [
-    {
-      id: 'srs',
-      step: '01',
-      minutes: mode.mins[0],
-      title: due.length > 0 ? `Repasar ${due.length} vencidos` : 'Calentamiento de matriz',
-      reason:
-        due.length > 0
-          ? 'Atacá primero lo que está por vencerse en modo ES → EN activo.'
-          : mode.id === 'immersion'
-            ? '20 min de Práctica ES → EN + Hueco en voz alta (+, − y ?).'
-            : mode.id === 'deep'
-              ? '12 min de Práctica ES → EN en voz alta sin mirar el inglés.'
-              : 'No tenés vencidos hoy: reforzá 5 frases en voz alta en +, − y ?.',
-      cta: due.length > 0 ? 'Ir a vencidos' : 'Abrir Práctica',
-      action: { type: 'practice' },
-      accent: 'sky',
-      done: doneSet.has('srs'),
+  const out = invokeJsonSync('janulus_coach', {
+    op: 'plan',
+    day,
+    activity: [],
+    plan: {
+      day,
+      active_level: String(activeLevel || 'A1'),
+      session_mode: String(coachState?.sessionMode || 'deep'),
+      daily_goal: Number(coachState?.dailyGoal || DAILY_GOAL),
+      activity: activityToList(coachState?.activity),
+      done_blocks: Array.isArray(coachState?.doneBlocks?.[day]) ? coachState.doneBlocks[day] : [],
+      due_total: due.length,
+      listening_due: summary.byKind.listening.due,
+      known_total: summary.knownTotal,
+      has_topic: Boolean(currentTopic),
+      current_topic: {
+        id: String(currentTopic?.id || ''),
+        title: String(currentTopic?.title || ''),
+      },
+      has_error: Boolean(recentError),
+      recent_error: {
+        better: String(recentError?.better || ''),
+        why_es: String(recentError?.whyEs || ''),
+      },
     },
-    {
-      id: 'base',
-      step: '02',
-      minutes: mode.mins[1],
-      title: currentTopic ? `${currentTopic.id} · ${currentTopic.title}` : `Base ${activeLevel}`,
-      reason:
-        mode.id === 'immersion'
-          ? 'Gramática + Workbook + 2 matrices del Excel IELTS/C1 con frases propias.'
-          : mode.id === 'deep'
-            ? 'Leé la ficha corta, completá 8–10 ítems del workbook y sumá 3 chunks al SRS.'
-            : 'Leé la ficha corta de gramática y completá 3–5 ítems del workbook.',
-      cta: 'Abrir Estudio',
-      action: { type: 'study', topicId: currentTopic?.id || '' },
-      accent: 'amber',
-      done: doneSet.has('base'),
-    },
-    {
-      id: 'listen',
-      step: '03',
-      minutes: mode.mins[2],
-      title: mode.id === 'express' ? 'Oído: dictado + shadowing' : 'Oído + input nativo real',
-      reason:
-        mode.id === 'immersion'
-          ? '10 min de dictado/shadowing + 25 min de podcast/YouTube nativo (subs solo EN).'
-          : mode.id === 'deep'
-            ? '5 dictados + 10 min de video/podcast real con subtítulos en inglés.'
-            : summary.byKind.listening.due > 0
-              ? `Tenés ${summary.byKind.listening.due} frase(s) de oído para consolidar.`
-              : 'Entrená connected speech escuchando 3 frases sin leer primero.',
-      cta: 'Abrir Oído',
-      action: { type: 'listening' },
-      accent: 'green',
-      done: doneSet.has('listen'),
-    },
-    {
-      id: 'speak',
-      step: '04',
-      minutes: mode.mins[3],
-      title: recentError ? 'Habla: corregí tu patrón débil' : 'Habla: roleplay o retelling',
-      reason:
-        mode.id === 'immersion'
-          ? 'Roleplay + resumir 1 historia de memoria + nota de voz de 3 min (o charla con nativo).'
-          : recentError?.better
-            ? `Foco hoy: "${recentError.better}" (${recentError.whyEs || 'error reciente'}).`
-            : 'Usá 3 patrones de la matriz en una escena corta o resumí una historia.',
-      cta: 'Abrir Habla',
-      action: { type: 'speaking' },
-      accent: 'violet',
-      done: doneSet.has('speak'),
-    },
-  ]
-
-  const totalMinutes = blocks.reduce((acc, b) => acc + b.minutes, 0)
-  const completedCount = blocks.filter((b) => b.done).length
-  const todayReps = Number(coachState?.activity?.[day] || 0)
-  const goal = Number(mode.goal || coachState?.dailyGoal || DAILY_GOAL)
+  })
 
   return {
-    day,
-    sessionMode: mode.id,
-    sessionNote: mode.note,
-    blocks,
-    totalMinutes,
-    completedCount,
-    todayReps,
-    goal,
-    goalPct: Math.min(100, Math.round((todayReps / Math.max(1, goal)) * 100)),
-    streak: computeStreak(coachState?.activity, now),
-    week: getLastSevenDays(coachState?.activity, now),
-    dueTotal: summary.dueTotal,
-    knownTotal: summary.knownTotal,
+    day: out.day,
+    sessionMode: out.session_mode,
+    sessionNote: out.session_note,
+    blocks: out.blocks.map((b) => ({
+      id: b.id,
+      step: b.step,
+      minutes: b.minutes,
+      title: b.title,
+      reason: b.reason,
+      cta: b.cta,
+      action: b.action.topic_id
+        ? { type: b.action.kind, topicId: b.action.topic_id }
+        : { type: b.action.kind },
+      accent: b.accent,
+      done: b.done,
+    })),
+    totalMinutes: out.total_minutes,
+    completedCount: out.completed_count,
+    todayReps: out.today_reps,
+    goal: out.goal,
+    goalPct: out.goal_pct,
+    streak: out.streak,
+    week: out.week.map((slot) => ({
+      key: slot.key,
+      label: slot.label,
+      count: slot.count,
+      level: slot.level,
+      isToday: slot.is_today,
+    })),
+    dueTotal: out.due_total,
+    knownTotal: out.known_total,
     recentError,
     currentTopic,
+    briefing: out.briefing,
   }
 }
 
 export function getLocalBriefing(plan) {
+  if (plan?.briefing) return plan.briefing
   if (plan.completedCount === plan.blocks.length) {
     return `Sesión completada. Sumaste ${plan.todayReps} acciones hoy${plan.streak > 1 ? ` y llevás ${plan.streak} días seguidos` : ''}. Cerrá descansando o repasá 1 historia más.`
   }

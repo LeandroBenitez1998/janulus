@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import {
   addStrandSeconds,
   computeFourStrandsFromTime,
@@ -9,6 +12,10 @@ import {
   resolveActiveStrand,
 } from './strands.js'
 import { applyGameEvent, emptyGameState } from './gamification.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 describe('real-time Paul Nation Four Strands', () => {
   test('resolveActiveStrand maps every real view and excludes meta tabs', () => {

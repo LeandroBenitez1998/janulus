@@ -1,9 +1,37 @@
+import { invokeJsonSync } from './engine.js'
+
 const DAY_MS = 24 * 60 * 60 * 1000
-const MIN_MS = 60 * 1000
 
 export const SRS_KEY = 'janulus.srs.v1'
 export const LEGACY_PROGRESS_KEY = 'janulus.progress.v1'
 export const LEECH_THRESHOLD = 3
+
+function baseSrsReq() {
+  return {
+    op: 'gloss',
+    gloss: '',
+    empty: false,
+    exact: false,
+    accuracy: 0,
+    days: 0,
+    now_ms: 0,
+    sched: { reps: 0, lapses: 0, interval_days: 0, ease: 2.5, due_at: 0, now_ms: 0, grade: 'good' },
+    entries: [],
+  }
+}
+
+function toEntryList(srs = {}) {
+  return Object.values(srs || {}).map((entry) => ({
+    kind: entry.kind || 'phrase',
+    status: entry.status || 'new',
+    reps: Number(entry.reps || 0),
+    lapses: Number(entry.lapses || 0),
+    attempts: Number(entry.attempts ?? ((entry.reps || 0) + (entry.lapses || 0))),
+    correct_count: Number(entry.correctCount ?? (entry.reps || 0)),
+    interval_days: Number(entry.intervalDays || 0),
+    due_at: Number(entry.dueAt || 0),
+  }))
+}
 
 export function phraseKey(text) {
   return `phrase:${String(text || '').trim()}`
@@ -25,36 +53,28 @@ export function speakingKey(text) {
   return `speaking:${String(text || '').trim().toLowerCase()}`
 }
 
-/**
- * Normalizes legacy Blood-engine glosses stored in SRS meta before the polarity fix:
- *  - "− · él · necesitar · ahorrar algo" -> "él · no necesitar · ahorrar algo"
- *  - "? · ella · deber · aprender inglés" -> "¿ella · deber · aprender inglés?"
- */
+/** Normalizes legacy Blood-engine glosses stored in SRS meta via Blood/WASM. */
 export function normalizeLegacyGloss(gloss) {
   const s = String(gloss || '').trim()
   if (!s) return s
-  const negMatch = s.match(/^[−-]\s*·\s*([^·]+?)\s*·\s*([^·]+?)\s*·\s*(.+)$/)
-  if (negMatch) {
-    const [, subj, pat, rest] = negMatch
-    const patClean = pat.trim()
-    const negPat = /^no\s/i.test(patClean) ? patClean : `no ${patClean}`
-    return `${subj.trim()} · ${negPat} · ${rest.trim()}`
-  }
-  const qMatch = s.match(/^\?\s*·\s*([^·]+?)\s*·\s*([^·]+?)\s*·\s*(.+)$/)
-  if (qMatch) {
-    const [, subj, pat, rest] = qMatch
-    const cleanRest = rest.trim().replace(/\?+$/, '')
-    return `¿${subj.trim()} · ${pat.trim()} · ${cleanRest}?`
-  }
-  return s
+  return invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'gloss',
+    gloss: s,
+  }).value
 }
 
-/** Suggests the matching SM-2 grade from an active-recall diff verdict. */
+/** Suggests the matching SM-2 grade from an active-recall diff verdict via Blood/WASM. */
 export function suggestGrade(verdict) {
   if (!verdict || verdict.empty) return null
-  if (verdict.exact || verdict.accuracy >= 95) return 'easy'
-  if (verdict.accuracy >= 75) return 'good'
-  return 'again'
+  const res = invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'suggest',
+    empty: Boolean(verdict.empty),
+    exact: Boolean(verdict.exact),
+    accuracy: Math.max(0, Math.floor(Number(verdict.accuracy) || 0)),
+  })
+  return res.value || null
 }
 
 function defaultEntry(kind = 'phrase', meta = {}) {
@@ -128,73 +148,23 @@ export function saveSrs(srs) {
   }
 }
 
-function computeNextSchedule(prev, grade, now) {
-  let { reps = 0, lapses = 0, intervalDays = 0, ease = 2.5, dueAt: prevDue = 0 } = prev || {}
-  const overdueDays = prevDue > 0 && now > prevDue ? (now - prevDue) / DAY_MS : 0
-  // Spacing effect bonus: successfully recalling an overdue item strengthens memory more.
-  const overdueBonus =
-    intervalDays >= 1 && overdueDays >= intervalDays * 0.25
-      ? Math.min(intervalDays, overdueDays * 0.5)
-      : 0
-
-  if (grade === 'again') {
-    return {
-      reps: 0,
-      lapses: lapses + 1,
-      intervalDays: 0,
-      ease: Math.max(1.3, Number((ease - 0.2).toFixed(2))),
-      status: 'learning',
-      dueAt: now + 10 * MIN_MS,
-      isSuccess: false,
-    }
-  }
-
-  if (grade === 'easy') {
-    const base =
-      reps === 0
-        ? 2
-        : reps === 1
-          ? 4
-          : Math.max(4, Math.round((intervalDays + overdueBonus) * ease * 1.3))
-    return {
-      reps: reps + 1,
-      lapses,
-      intervalDays: base,
-      ease: Math.min(3.2, Number((ease + 0.15).toFixed(2))),
-      status: 'known',
-      dueAt: now + base * DAY_MS,
-      isSuccess: true,
-    }
-  }
-
-  // good
-  const base =
-    reps === 0
-      ? 1
-      : reps === 1
-        ? 3
-        : Math.max(4, Math.round((intervalDays + overdueBonus) * ease))
-  const nextReps = reps + 1
-  return {
-    reps: nextReps,
-    lapses,
-    intervalDays: base,
-    ease,
-    status: nextReps >= 2 ? 'known' : 'learning',
-    dueAt: now + base * DAY_MS,
-    isSuccess: true,
-  }
-}
-
 /**
- * SM-2 mejorado con:
+ * SM-2 mejorado ejecutado directamente en Blood/WASM (`janulus_srs_next`):
  * - bonus por recuerdo tardío (spacing effect real)
  * - contador de intentos / aciertos para retención real
  * - detección de leeches (lapses >= 3)
  */
 export function reviewItem(state, key, grade, meta = {}, kind = 'phrase', now = Date.now()) {
   const prev = state[key] || defaultEntry(kind, meta)
-  const sched = computeNextSchedule(prev, grade, now)
+  const sched = invokeJsonSync('janulus_srs_next', {
+    reps: prev.reps || 0,
+    lapses: prev.lapses || 0,
+    interval_days: prev.intervalDays || 0,
+    ease: prev.ease ?? 2.5,
+    due_at: prev.dueAt || 0,
+    now_ms: now,
+    grade,
+  })
   const prevAttempts = Number(prev.attempts ?? ((prev.reps || 0) + (prev.lapses || 0)))
   const prevCorrect = Number(prev.correctCount ?? (prev.reps || 0))
 
@@ -206,10 +176,10 @@ export function reviewItem(state, key, grade, meta = {}, kind = 'phrase', now = 
       reps: sched.reps,
       lapses: sched.lapses,
       attempts: prevAttempts + 1,
-      correctCount: prevCorrect + (sched.isSuccess ? 1 : 0),
-      intervalDays: sched.intervalDays,
+      correctCount: prevCorrect + (sched.is_success ? 1 : 0),
+      intervalDays: sched.interval_days,
       ease: sched.ease,
-      dueAt: sched.dueAt,
+      dueAt: sched.due_at,
       lastAt: now,
       meta: { ...(prev.meta || {}), ...meta },
     },
@@ -231,14 +201,22 @@ export function overrideLastFailure(state, key, meta = {}, kind = 'wb', now = Da
   return reviewItem({ ...state, [key]: trimmed }, key, 'good', meta, kind, now)
 }
 
-/** Preview exact formatted intervals for Again / Good / Easy buttons. */
+/** Preview exact formatted intervals for Again / Good / Easy buttons via Blood/WASM. */
 export function previewIntervals(entry, now = Date.now()) {
   const base = entry || defaultEntry()
-  return {
-    again: formatInterval(computeNextSchedule(base, 'again', now).intervalDays),
-    good: formatInterval(computeNextSchedule(base, 'good', now).intervalDays),
-    easy: formatInterval(computeNextSchedule(base, 'easy', now).intervalDays),
-  }
+  return invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'preview',
+    sched: {
+      reps: base.reps || 0,
+      lapses: base.lapses || 0,
+      interval_days: base.intervalDays || 0,
+      ease: base.ease ?? 2.5,
+      due_at: base.dueAt || 0,
+      now_ms: now,
+      grade: 'good',
+    },
+  })
 }
 
 export function enrollItem(state, key, kind, meta = {}, now = Date.now()) {
@@ -278,7 +256,6 @@ export function getDueItems(srs, kind = null, now = Date.now()) {
   return Object.entries(srs || {})
     .filter(([, entry]) => (!kind || entry.kind === kind) && isDue(entry, now))
     .sort((a, b) => {
-      // Prioritize leeches slightly, then most overdue items.
       const leechDiff = (isLeech(b[1]) ? 1 : 0) - (isLeech(a[1]) ? 1 : 0)
       if (leechDiff !== 0) return leechDiff
       return (a[1].dueAt || 0) - (b[1].dueAt || 0)
@@ -313,63 +290,46 @@ export function interleaveItems(items) {
 }
 
 export function getRetentionStats(srs) {
-  let totalAttempts = 0
-  let totalCorrect = 0
-  let leechCount = 0
-  let matureCount = 0
-
-  for (const entry of Object.values(srs || {})) {
-    const att = Number(entry.attempts ?? ((entry.reps || 0) + (entry.lapses || 0)))
-    const cor = Number(entry.correctCount ?? (entry.reps || 0))
-    totalAttempts += att
-    totalCorrect += Math.min(att, cor)
-    if (isLeech(entry)) leechCount += 1
-    if ((entry.intervalDays || 0) >= 7) matureCount += 1
-  }
-
+  const res = invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'stats',
+    entries: toEntryList(srs),
+  })
   return {
-    totalAttempts,
-    totalCorrect,
-    retentionPct: totalAttempts > 0 ? Math.round((totalCorrect / totalAttempts) * 100) : null,
-    leechCount,
-    matureCount,
+    totalAttempts: res.total_attempts,
+    totalCorrect: res.total_correct,
+    retentionPct: res.has_retention ? res.retention_pct : null,
+    leechCount: res.leech_count,
+    matureCount: res.mature_count,
   }
 }
 
 export function getSrsSummary(srs, now = Date.now()) {
-  const byKind = {
-    phrase: { total: 0, known: 0, learning: 0, due: 0 },
-    wb: { total: 0, known: 0, learning: 0, due: 0 },
-    vocab: { total: 0, known: 0, learning: 0, due: 0 },
-    listening: { total: 0, known: 0, learning: 0, due: 0 },
-    speaking: { total: 0, known: 0, learning: 0, due: 0 },
+  const res = invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'summary',
+    now_ms: now,
+    entries: toEntryList(srs),
+  })
+  return {
+    dueTotal: res.due_total,
+    knownTotal: res.known_total,
+    learningTotal: res.learning_total,
+    total: res.total,
+    byKind: {
+      phrase: res.phrase,
+      wb: res.wb,
+      vocab: res.vocab,
+      listening: res.listening,
+      speaking: res.speaking,
+    },
   }
-  let dueTotal = 0
-  let knownTotal = 0
-  let learningTotal = 0
-
-  for (const entry of Object.values(srs || {})) {
-    const k = entry.kind in byKind ? entry.kind : 'phrase'
-    byKind[k].total += 1
-    if (entry.status === 'known') {
-      byKind[k].known += 1
-      knownTotal += 1
-    } else if (entry.status === 'learning') {
-      byKind[k].learning += 1
-      learningTotal += 1
-    }
-    if (isDue(entry, now)) {
-      byKind[k].due += 1
-      dueTotal += 1
-    }
-  }
-  return { dueTotal, knownTotal, learningTotal, total: knownTotal + learningTotal, byKind }
 }
 
 export function formatInterval(days) {
-  if (!days || days <= 0) return '10 min'
-  if (days === 1) return '1 día'
-  if (days < 30) return `${days} días`
-  const months = Math.round(days / 30)
-  return months === 1 ? '1 mes' : `${months} meses`
+  return invokeJsonSync('janulus_srs', {
+    ...baseSrsReq(),
+    op: 'interval',
+    days: Math.floor(Number(days) || 0),
+  }).value
 }

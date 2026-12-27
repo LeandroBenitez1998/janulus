@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { initEngine } from './engine.js'
 import {
   buildGlobalRoadmapSteps,
   buildLearnerSnapshot,
@@ -9,6 +12,10 @@ import {
 } from './tutorContext.js'
 import { addStrandSeconds, createEmptyStrandsState } from './strands.js'
 import { todayKey } from './coach.js'
+
+beforeAll(async () => {
+  await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
+})
 
 describe('Prof. Julian context-aware tutor helpers', () => {
   test('buildLearnerSnapshot gathers real stats without inventing missing data', () => {

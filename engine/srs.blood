@@ -1,0 +1,275 @@
+namespace janulus_engine
+
+// ── Extended SRS helpers (gloss normalization, grade suggestion, stats, intervals) ─
+
+// Reuses LEECH_THRESHOLD from main.blood
+
+@derive(std.Json)
+pub struct SrsEntrySummaryInput {
+    pub kind: str
+    pub status: str
+    pub reps: u64
+    pub lapses: u64
+    pub attempts: u64
+    pub correct_count: u64
+    pub interval_days: u64
+    pub due_at: f64
+}
+
+@derive(std.Json)
+pub struct KindBucket {
+    pub total: u64
+    pub known: u64
+    pub learning: u64
+    pub due: u64
+}
+
+@derive(std.Json)
+pub struct SrsStatsOut {
+    pub total_attempts: u64
+    pub total_correct: u64
+    pub has_retention: bool
+    pub retention_pct: u64
+    pub leech_count: u64
+    pub mature_count: u64
+}
+
+@derive(std.Json)
+pub struct SrsSummaryOut {
+    pub due_total: u64
+    pub known_total: u64
+    pub learning_total: u64
+    pub total: u64
+    pub phrase: KindBucket
+    pub wb: KindBucket
+    pub vocab: KindBucket
+    pub listening: KindBucket
+    pub speaking: KindBucket
+}
+
+@derive(std.Json)
+pub struct IntervalPreviewOut {
+    pub again: str
+    pub good: str
+    pub easy: str
+}
+
+@derive(std.Json)
+pub struct SrsUtilReq {
+    pub op: str
+    pub gloss: str
+    pub empty: bool
+    pub exact: bool
+    pub accuracy: u64
+    pub days: i64
+    pub now_ms: f64
+    pub sched: SrsScheduleRequest
+    pub entries: Vec<SrsEntrySummaryInput>
+}
+
+@derive(std.Json)
+pub struct StrOut {
+    pub value: str
+}
+
+pub fn format_interval(days: i64) -> str {
+    if days <= 0 { return "10 min" }
+    if days == 1 { return "1 d\u{00ed}a" }
+    if days < 30 { return "$days d\u{00ed}as" }
+    let months = round_u64(days.to_f64() / 30.0)
+    if months <= 1 { return "1 mes" }
+    "$months meses"
+}
+
+pub fn suggest_grade(empty: bool, exact: bool, accuracy: u64) -> str {
+    if empty { return "" }
+    if exact || accuracy >= 95 { return "easy" }
+    if accuracy >= 75 { return "good" }
+    "again"
+}
+
+fn trim_end_questions(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '?' {
+        end -= 1
+    }
+    s[0..end].clone()
+}
+
+pub fn normalize_legacy_gloss(raw: str) -> str {
+    let s = raw.trim()
+    if s.is_empty() { return "" }
+    let is_neg = s.starts_with("\u{2212}") || s.starts_with("-")
+    let is_q = s.starts_with("?")
+    if !is_neg && !is_q { return s.clone() }
+    let parts = s.split("\u{00b7}")
+    if parts.len() != 4 { return s.clone() }
+    let p0 = parts[0].trim()
+    if p0 != "\u{2212}" && p0 != "-" && p0 != "?" { return s.clone() }
+    let subj = parts[1].trim()
+    let pat = parts[2].trim()
+    let rest = parts[3].trim()
+    if p0 == "?" {
+        let clean_rest = trim_end_questions(rest)
+        return "\u{00bf}$subj \u{00b7} $pat \u{00b7} $clean_rest?"
+    }
+    let has_no = pat.starts_with("no ") || pat.starts_with("No ")
+    let neg_pat = if has_no { pat.clone() } else { "no $pat" }
+    "$subj \u{00b7} $neg_pat \u{00b7} $rest"
+}
+
+pub fn preview_intervals(req: SrsScheduleRequest) -> IntervalPreviewOut {
+    let a = compute_srs_next(SrsScheduleRequest {
+        reps: req.reps, lapses: req.lapses, interval_days: req.interval_days,
+        ease: req.ease, due_at: req.due_at, now_ms: req.now_ms, grade: "again",
+    })
+    let g = compute_srs_next(SrsScheduleRequest {
+        reps: req.reps, lapses: req.lapses, interval_days: req.interval_days,
+        ease: req.ease, due_at: req.due_at, now_ms: req.now_ms, grade: "good",
+    })
+    let e = compute_srs_next(SrsScheduleRequest {
+        reps: req.reps, lapses: req.lapses, interval_days: req.interval_days,
+        ease: req.ease, due_at: req.due_at, now_ms: req.now_ms, grade: "easy",
+    })
+    IntervalPreviewOut {
+        again: format_interval(a.interval_days.to_i64()),
+        good: format_interval(g.interval_days.to_i64()),
+        easy: format_interval(e.interval_days.to_i64()),
+    }
+}
+
+pub fn compute_retention_stats(entries: [SrsEntrySummaryInput]) -> SrsStatsOut {
+    let total_attempts: u64 = 0
+    let total_correct: u64 = 0
+    let leech_count: u64 = 0
+    let mature_count: u64 = 0
+    for e in entries {
+        total_attempts += e.attempts
+        total_correct += if e.correct_count < e.attempts { e.correct_count } else { e.attempts }
+        if e.lapses >= LEECH_THRESHOLD { leech_count += 1 }
+        if e.interval_days >= 7 { mature_count += 1 }
+    }
+    let has_ret = total_attempts > 0
+    let pct = if has_ret { round_u64((total_correct.to_f64() / total_attempts.to_f64()) * 100.0) } else { 0 }
+    SrsStatsOut {
+        total_attempts: total_attempts,
+        total_correct: total_correct,
+        has_retention: has_ret,
+        retention_pct: pct,
+        leech_count: leech_count,
+        mature_count: mature_count,
+    }
+}
+
+fn bump_kind_bucket(b: KindBucket, status: str, is_due_now: bool) -> KindBucket {
+    KindBucket {
+        total: b.total + 1,
+        known: if status == "known" { b.known + 1 } else { b.known },
+        learning: if status == "learning" { b.learning + 1 } else { b.learning },
+        due: if is_due_now { b.due + 1 } else { b.due },
+    }
+}
+
+fn empty_kind() -> KindBucket {
+    KindBucket { total: 0, known: 0, learning: 0, due: 0 }
+}
+
+pub fn compute_srs_summary(entries: [SrsEntrySummaryInput], now_ms: f64) -> SrsSummaryOut {
+    let phrase = empty_kind()
+    let wb = empty_kind()
+    let vocab = empty_kind()
+    let listening = empty_kind()
+    let speaking = empty_kind()
+    let due_total: u64 = 0
+    let known_total: u64 = 0
+    let learning_total: u64 = 0
+
+    for e in entries {
+        let is_due_now = e.status != "new" && e.due_at <= now_ms
+        if e.status == "known" { known_total += 1 }
+        if e.status == "learning" { learning_total += 1 }
+        if is_due_now { due_total += 1 }
+        if e.kind == "wb" { wb = bump_kind_bucket(wb, e.status, is_due_now) }
+        else if e.kind == "vocab" { vocab = bump_kind_bucket(vocab, e.status, is_due_now) }
+        else if e.kind == "listening" { listening = bump_kind_bucket(listening, e.status, is_due_now) }
+        else if e.kind == "speaking" { speaking = bump_kind_bucket(speaking, e.status, is_due_now) }
+        else { phrase = bump_kind_bucket(phrase, e.status, is_due_now) }
+    }
+    SrsSummaryOut {
+        due_total: due_total,
+        known_total: known_total,
+        learning_total: learning_total,
+        total: known_total + learning_total,
+        phrase: phrase,
+        wb: wb,
+        vocab: vocab,
+        listening: listening,
+        speaking: speaking,
+    }
+}
+
+pub fn safe_srs_util(doc: [u8]) -> str {
+    let decoded: Option<SrsUtilReq> = try {
+        Option.Some { value: std.json.decode_bytes<SrsUtilReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "gloss" {
+                std.json.encode(StrOut { value: normalize_legacy_gloss(req.gloss) })
+            } else if req.op == "suggest" {
+                std.json.encode(StrOut { value: suggest_grade(req.empty, req.exact, req.accuracy) })
+            } else if req.op == "interval" {
+                std.json.encode(StrOut { value: format_interval(req.days) })
+            } else if req.op == "preview" {
+                std.json.encode(preview_intervals(req.sched))
+            } else if req.op == "stats" {
+                std.json.encode(compute_retention_stats(req.entries))
+            } else if req.op == "summary" {
+                std.json.encode(compute_srs_summary(req.entries, req.now_ms))
+            } else {
+                error_json("operaci\u{00f3}n de srs desconocida")
+            }
+        }
+        .None => error_json("JSON de srs inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_srs")
+pub fn janulus_srs(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_srs_util(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "srs normalize_legacy_gloss rewrites old negative and question entries" {
+    assert normalize_legacy_gloss("\u{2212} \u{00b7} \u{00e9}l \u{00b7} necesitar \u{00b7} ahorrar algo") == "\u{00e9}l \u{00b7} no necesitar \u{00b7} ahorrar algo"
+    assert normalize_legacy_gloss("? \u{00b7} ella \u{00b7} deber \u{00b7} aprender ingl\u{00e9}s") == "\u{00bf}ella \u{00b7} deber \u{00b7} aprender ingl\u{00e9}s?"
+    assert normalize_legacy_gloss("yo \u{00b7} querer \u{00b7} ir") == "yo \u{00b7} querer \u{00b7} ir"
+}
+
+test "srs suggest_grade, intervals, stats, and summary match contract" {
+    assert suggest_grade(true, false, 0) == ""
+    assert suggest_grade(false, true, 100) == "easy"
+    assert suggest_grade(false, false, 80) == "good"
+    assert suggest_grade(false, false, 50) == "again"
+    assert format_interval(0) == "10 min"
+    assert format_interval(1) == "1 d\u{00ed}a"
+    assert format_interval(3) == "3 d\u{00ed}as"
+    assert format_interval(30) == "1 mes"
+    assert format_interval(62) == "2 meses"
+
+    let entries: Vec<SrsEntrySummaryInput> = [
+        SrsEntrySummaryInput { kind: "phrase", status: "known", reps: 3, lapses: 0, attempts: 3, correct_count: 3, interval_days: 10, due_at: 100.0 },
+        SrsEntrySummaryInput { kind: "wb", status: "learning", reps: 0, lapses: 3, attempts: 3, correct_count: 0, interval_days: 0, due_at: 50.0 },
+    ]
+    let stats = compute_retention_stats(entries)
+    assert stats.retention_pct == 50
+    assert stats.leech_count == 1
+    assert stats.mature_count == 1
+    let sum = compute_srs_summary(entries, 100.0)
+    assert sum.due_total == 2
+    assert sum.phrase.known == 1
+    assert sum.wb.learning == 1
+}

@@ -1,0 +1,443 @@
+namespace janulus_engine
+
+// ── Daily Coach Engine (calendar math, streak, 7-day strip, daily plan) ──────
+
+@derive(std.Json)
+pub struct DayCount {
+    pub day: str
+    pub count: u64
+}
+
+@derive(std.Json)
+pub struct DayBlocks {
+    pub day: str
+    pub blocks: Vec<str>
+}
+
+@derive(std.Json)
+pub struct WeekSlot {
+    pub key: str
+    pub label: str
+    pub count: u64
+    pub level: u64
+    pub is_today: bool
+}
+
+@derive(std.Json)
+pub struct CoachPlanAction {
+    pub kind: str
+    pub topic_id: str
+}
+
+@derive(std.Json)
+pub struct CoachPlanBlock {
+    pub id: str
+    pub step: str
+    pub minutes: u64
+    pub title: str
+    pub reason: str
+    pub cta: str
+    pub action: CoachPlanAction
+    pub accent: str
+    pub done: bool
+}
+
+@derive(std.Json)
+pub struct CoachTopicInfo {
+    pub id: str
+    pub title: str
+}
+
+@derive(std.Json)
+pub struct CoachErrorInfo {
+    pub better: str
+    pub why_es: str
+}
+
+@derive(std.Json)
+pub struct CoachPlanInput {
+    pub day: str
+    pub active_level: str
+    pub session_mode: str
+    pub daily_goal: u64
+    pub activity: Vec<DayCount>
+    pub done_blocks: Vec<str>
+    pub due_total: u64
+    pub listening_due: u64
+    pub known_total: u64
+    pub has_topic: bool
+    pub current_topic: CoachTopicInfo
+    pub has_error: bool
+    pub recent_error: CoachErrorInfo
+}
+
+@derive(std.Json)
+pub struct CoachPlanOut {
+    pub day: str
+    pub session_mode: str
+    pub session_note: str
+    pub blocks: Vec<CoachPlanBlock>
+    pub total_minutes: u64
+    pub completed_count: u64
+    pub today_reps: u64
+    pub goal: u64
+    pub goal_pct: u64
+    pub streak: u64
+    pub week: Vec<WeekSlot>
+    pub due_total: u64
+    pub known_total: u64
+    pub has_error: bool
+    pub recent_error: CoachErrorInfo
+    pub has_topic: bool
+    pub current_topic: CoachTopicInfo
+    pub briefing: str
+}
+
+@derive(std.Json)
+pub struct CoachReq {
+    pub op: str
+    pub day: str
+    pub activity: Vec<DayCount>
+    pub plan: CoachPlanInput
+}
+
+@derive(std.Json)
+pub struct StreakReply {
+    pub streak: u64
+}
+
+@derive(std.Json)
+pub struct WeekReply {
+    pub week: Vec<WeekSlot>
+}
+
+// Parse YYYY-MM-DD into (year, month, day).
+fn parse_u64_slice(s: str, start: u64, end: u64) -> u64 {
+    let val: u64 = 0
+    for i in start..end {
+        let c = s.byte(i)
+        if c >= '0' && c <= '9' {
+            val = val * 10 + (c - '0').to_u64()
+        }
+    }
+    val
+}
+
+// Howard Hinnant civil-from-days / days-from-civil (exact Gregorian calendar math).
+pub fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in }
+    let era = if y >= 0 { y } else { y - 399 } / 400
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+fn pad2(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+fn pad4(n: u64) -> str {
+    if n < 10 { "000$n" } else if n < 100 { "00$n" } else if n < 1000 { "0$n" } else { "$n" }
+}
+
+pub fn civil_from_days(z_in: i64) -> str {
+    let z = z_in + 719468
+    let era = if z >= 0 { z } else { z - 146096 } / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = if m <= 2 { y + 1 } else { y }
+    "${pad4(year.to_u64())}-${pad2(m.to_u64())}-${pad2(d.to_u64())}"
+}
+
+pub fn day_key_to_epoch_day(key: str) -> i64 {
+    if !is_valid_day_key(key) { return 0 }
+    let y = parse_u64_slice(key, 0, 4).to_i64()
+    let m = parse_u64_slice(key, 5, 7).to_i64()
+    let d = parse_u64_slice(key, 8, 10).to_i64()
+    days_from_civil(y, m, d)
+}
+
+// 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+pub fn weekday_from_epoch_day(ed: i64) -> u64 {
+    let w = (ed + 4) % 7
+    if w < 0 { (w + 7).to_u64() } else { w.to_u64() }
+}
+
+fn weekday_label(w: u64) -> str {
+    match w {
+        0 => "D",
+        1 => "L",
+        2 => "M",
+        3 => "X",
+        4 => "J",
+        5 => "V",
+        _ => "S",
+    }
+}
+
+fn lookup_count(activity: [DayCount], key: str) -> u64 {
+    for row in activity {
+        if row.day == key { return row.count }
+    }
+    0
+}
+
+fn has_block(blocks: [str], target: str) -> bool {
+    for b in blocks {
+        if b == target { return true }
+    }
+    false
+}
+
+pub fn compute_streak(activity: [DayCount], today: str) -> u64 {
+    if !is_valid_day_key(today) { return 0 }
+    let cursor = day_key_to_epoch_day(today)
+    if lookup_count(activity, civil_from_days(cursor)) == 0 {
+        cursor -= 1
+    }
+    let streak: u64 = 0
+    while lookup_count(activity, civil_from_days(cursor)) > 0 {
+        streak += 1
+        cursor -= 1
+        if streak > 3650 { break }
+    }
+    streak
+}
+
+pub fn get_last_seven_days(activity: [DayCount], today: str) -> Vec<WeekSlot> {
+    let out: Vec<WeekSlot> = []
+    if !is_valid_day_key(today) { return out }
+    let today_ed = day_key_to_epoch_day(today)
+    for back in 0..7u64 {
+        let offset = 6 - back
+        let ed = today_ed - offset.to_i64()
+        let key = civil_from_days(ed)
+        let count = lookup_count(activity, key)
+        let level: u64 = if count == 0 { 0 } else if count < 5 { 1 } else if count < 12 { 2 } else if count < 20 { 3 } else { 4 }
+        out.push(WeekSlot {
+            key: key,
+            label: weekday_label(weekday_from_epoch_day(ed)),
+            count: count,
+            level: level,
+            is_today: offset == 0,
+        })
+    }
+    out
+}
+
+pub fn get_local_briefing(completed: u64, total_blocks: u64, today_reps: u64, streak: u64, due_total: u64, total_minutes: u64, has_error: bool, better: str) -> str {
+    if completed == total_blocks {
+        let streak_part = if streak > 1 { " y llev\u{00e1}s $streak d\u{00ed}as seguidos" } else { "" }
+        return "Sesi\u{00f3}n completada. Sumaste $today_reps acciones hoy$streak_part. Cerr\u{00e1} descansando o repas\u{00e1} 1 historia m\u{00e1}s."
+    }
+    if due_total > 0 {
+        return "Ten\u{00e9}s $due_total repaso(s) vencido(s) y $total_minutes min por delante. Arranc\u{00e1} por el bloque 01 para liberar la cola antes de aprender algo nuevo."
+    }
+    if has_error && !better.is_empty() {
+        return "Tu cola SRS est\u{00e1} al d\u{00ed}a. Hoy conviene reforzar \"$better\" en Estudio y usarlo en voz alta en Habla."
+    }
+    "Todo listo para $total_minutes min enfocados. Cambi\u{00e1} una sola pieza por vez en la matriz y decila en voz alta hasta que salga sin traducir."
+}
+
+pub fn build_daily_plan(inp: CoachPlanInput) -> CoachPlanOut {
+    let mode_id = if inp.session_mode == "express" || inp.session_mode == "immersion" {
+        inp.session_mode.clone()
+    } else {
+        "deep"
+    }
+    let m0: u64 = if mode_id == "express" { 4 } else if mode_id == "immersion" { 20 } else { 12 }
+    let m1: u64 = if mode_id == "express" { 5 } else if mode_id == "immersion" { 35 } else { 18 }
+    let m2: u64 = if mode_id == "express" { 4 } else if mode_id == "immersion" { 35 } else { 15 }
+    let m3: u64 = if mode_id == "express" { 5 } else if mode_id == "immersion" { 30 } else { 15 }
+    let mode_goal: u64 = if mode_id == "express" { 15 } else if mode_id == "immersion" { 60 } else { 35 }
+    let session_note = if mode_id == "express" {
+        "M\u{00ed}nimo efectivo para no cortar la racha."
+    } else if mode_id == "immersion" {
+        "Ritmo acelerado: incluye 30 min de input nativo real y speaking."
+    } else {
+        "Sesi\u{00f3}n diaria s\u{00f3}lida: 4 v\u{00ed}as equilibradas + audio nativo."
+    }
+
+    let b0_title = if inp.due_total > 0 { "Repasar ${inp.due_total} vencidos" } else { "Calentamiento de matriz" }
+    let b0_reason = if inp.due_total > 0 {
+        "Atac\u{00e1} primero lo que est\u{00e1} por vencerse en modo ES \u{2192} EN activo."
+    } else if mode_id == "immersion" {
+        "20 min de Pr\u{00e1}ctica ES \u{2192} EN + Hueco en voz alta (+, \u{2212} y ?)."
+    } else if mode_id == "deep" {
+        "12 min de Pr\u{00e1}ctica ES \u{2192} EN en voz alta sin mirar el ingl\u{00e9}s."
+    } else {
+        "No ten\u{00e9}s vencidos hoy: reforz\u{00e1} 5 frases en voz alta en +, \u{2212} y ?."
+    }
+    let b0_cta = if inp.due_total > 0 { "Ir a vencidos" } else { "Abrir Pr\u{00e1}ctica" }
+
+    let b1_title = if inp.has_topic && !inp.current_topic.id.is_empty() {
+        "${inp.current_topic.id} \u{00b7} ${inp.current_topic.title}"
+    } else {
+        "Base ${inp.active_level}"
+    }
+    let b1_reason = if mode_id == "immersion" {
+        "Gram\u{00e1}tica + Workbook + 2 matrices del Excel IELTS/C1 con frases propias."
+    } else if mode_id == "deep" {
+        "Le\u{00e9} la ficha corta, complet\u{00e1} 8\u{2013}10 \u{00ed}tems del workbook y sum\u{00e1} 3 chunks al SRS."
+    } else {
+        "Le\u{00e9} la ficha corta de gram\u{00e1}tica y complet\u{00e1} 3\u{2013}5 \u{00ed}tems del workbook."
+    }
+
+    let b2_title = if mode_id == "express" { "O\u{00ed}do: dictado + shadowing" } else { "O\u{00ed}do + input nativo real" }
+    let b2_reason = if mode_id == "immersion" {
+        "10 min de dictado/shadowing + 25 min de podcast/YouTube nativo (subs solo EN)."
+    } else if mode_id == "deep" {
+        "5 dictados + 10 min de video/podcast real con subt\u{00ed}tulos en ingl\u{00e9}s."
+    } else if inp.listening_due > 0 {
+        "Ten\u{00e9}s ${inp.listening_due} frase(s) de o\u{00ed}do para consolidar."
+    } else {
+        "Entren\u{00e1} connected speech escuchando 3 frases sin leer primero."
+    }
+
+    let b3_title = if inp.has_error { "Habla: correg\u{00ed} tu patr\u{00f3}n d\u{00e9}bil" } else { "Habla: roleplay o retelling" }
+    let b3_reason = if mode_id == "immersion" {
+        "Roleplay + resumir 1 historia de memoria + nota de voz de 3 min (o charla con nativo)."
+    } else if inp.has_error && !inp.recent_error.better.is_empty() {
+        let why = if inp.recent_error.why_es.is_empty() { "error reciente" } else { inp.recent_error.why_es.clone() }
+        "Foco hoy: \"${inp.recent_error.better}\" ($why)."
+    } else {
+        "Us\u{00e1} 3 patrones de la matriz en una escena corta o resum\u{00ed} una historia."
+    }
+
+    let blocks: Vec<CoachPlanBlock> = [
+        CoachPlanBlock {
+            id: "srs", step: "01", minutes: m0, title: b0_title, reason: b0_reason, cta: b0_cta,
+            action: CoachPlanAction { kind: "practice", topic_id: "" }, accent: "sky",
+            done: has_block(inp.done_blocks, "srs"),
+        },
+        CoachPlanBlock {
+            id: "base", step: "02", minutes: m1, title: b1_title, reason: b1_reason, cta: "Abrir Estudio",
+            action: CoachPlanAction { kind: "study", topic_id: if inp.has_topic { inp.current_topic.id.clone() } else { "" } },
+            accent: "amber", done: has_block(inp.done_blocks, "base"),
+        },
+        CoachPlanBlock {
+            id: "listen", step: "03", minutes: m2, title: b2_title, reason: b2_reason, cta: "Abrir O\u{00ed}do",
+            action: CoachPlanAction { kind: "listening", topic_id: "" }, accent: "green",
+            done: has_block(inp.done_blocks, "listen"),
+        },
+        CoachPlanBlock {
+            id: "speak", step: "04", minutes: m3, title: b3_title, reason: b3_reason, cta: "Abrir Habla",
+            action: CoachPlanAction { kind: "speaking", topic_id: "" }, accent: "violet",
+            done: has_block(inp.done_blocks, "speak"),
+        },
+    ]
+
+    let total_minutes = m0 + m1 + m2 + m3
+    let completed_count: u64 = 0
+    for b in blocks {
+        if b.done { completed_count += 1 }
+    }
+    let today_reps = lookup_count(inp.activity, inp.day)
+    let goal = if mode_goal > 0 { mode_goal } else if inp.daily_goal > 0 { inp.daily_goal } else { 15 }
+    let raw_pct = ((today_reps.to_f64() / goal.to_f64()) * 100.0 + 0.5).to_u64()
+    let goal_pct = if raw_pct > 100 { 100 } else { raw_pct }
+    let streak = compute_streak(inp.activity, inp.day)
+    let week = get_last_seven_days(inp.activity, inp.day)
+    let briefing = get_local_briefing(
+        completed_count, 4, today_reps, streak, inp.due_total, total_minutes, inp.has_error, inp.recent_error.better,
+    )
+
+    CoachPlanOut {
+        day: inp.day.clone(),
+        session_mode: mode_id,
+        session_note: session_note,
+        blocks: blocks,
+        total_minutes: total_minutes,
+        completed_count: completed_count,
+        today_reps: today_reps,
+        goal: goal,
+        goal_pct: goal_pct,
+        streak: streak,
+        week: week,
+        due_total: inp.due_total,
+        known_total: inp.known_total,
+        has_error: inp.has_error,
+        recent_error: inp.recent_error.clone(),
+        has_topic: inp.has_topic,
+        current_topic: inp.current_topic.clone(),
+        briefing: briefing,
+    }
+}
+
+pub fn safe_coach(doc: [u8]) -> str {
+    let decoded: Option<CoachReq> = try {
+        Option.Some { value: std.json.decode_bytes<CoachReq>(doc)? }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some { value: req } => {
+            if req.op == "streak" {
+                std.json.encode(StreakReply { streak: compute_streak(req.activity, req.day) })
+            } else if req.op == "week" {
+                std.json.encode(WeekReply { week: get_last_seven_days(req.activity, req.day) })
+            } else if req.op == "plan" {
+                std.json.encode(build_daily_plan(req.plan))
+            } else {
+                error_json("operaci\u{00f3}n de coach desconocida")
+            }
+        }
+        .None => error_json("JSON de coach inv\u{00e1}lido"),
+    }
+}
+
+@export("janulus_coach")
+pub fn janulus_coach(input: [u8], mut out: [u8]) -> u32 {
+    write_reply(mut out, safe_coach(input))
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "coach calendar math and streak handle month boundaries and yesterday" {
+    let ed = day_key_to_epoch_day("2026-12-27")
+    assert civil_from_days(ed) == "2026-12-27"
+    assert civil_from_days(day_key_to_epoch_day("2024-03-01") - 1) == "2024-02-29"
+    assert weekday_from_epoch_day(ed) == 0 // Sunday
+
+    let act: Vec<DayCount> = [
+        DayCount { day: "2026-12-24", count: 5 },
+        DayCount { day: "2026-12-25", count: 8 },
+        DayCount { day: "2026-12-26", count: 3 },
+    ]
+    assert compute_streak(act, "2026-12-27") == 3
+    let week = get_last_seven_days(act, "2026-12-27")
+    assert week.len() == 7
+    assert week[6].is_today
+    assert week[6].count == 0
+    assert week[5].count == 3
+}
+
+test "coach build_daily_plan builds 4 blocks and briefing" {
+    let plan = build_daily_plan(CoachPlanInput {
+        day: "2026-12-27",
+        active_level: "A1",
+        session_mode: "deep",
+        daily_goal: 15,
+        activity: [DayCount { day: "2026-12-27", count: 10 }],
+        done_blocks: ["srs"],
+        due_total: 4,
+        listening_due: 2,
+        known_total: 12,
+        has_topic: true,
+        current_topic: CoachTopicInfo { id: "A1-T3", title: "Present Simple" },
+        has_error: false,
+        recent_error: CoachErrorInfo { better: "", why_es: "" },
+    })
+    assert plan.blocks.len() == 4
+    assert plan.total_minutes == 60
+    assert plan.completed_count == 1
+    assert plan.streak == 1
+    assert plan.briefing.contains("4 repaso(s)")
+}
