@@ -1,32 +1,70 @@
-# Janulus
+# Janulus Studio
 
-App para aprender inglés con el **método de permutación de Powell Janulus**: en lugar de estudiar reglas sueltas, generas y repites en voz alta todas las combinaciones de una matriz de tres bloques.
+Estudio local-first para aprender inglés (**A1 → C1**) basado en el **método de permutación de Powell Janulus**, repaso espaciado (**SM-2**), las **4 vías de Paul Nation** en tiempo real, exámenes cronometrados estilo **IELTS** y tutor bilingüe con **Ollama local**.
 
-```
-sujeto  ×  modal (intención)  ×  acción
-I           should               save some money
-She         wants to             learn English
-```
+Su motor de dominio está escrito en **[Blood `0.0.25`](https://blood-lang.org)** y compilado a **WebAssembly** (`engine/`, ABI `v0.6.0`), acompañado por un servidor local opcional de persistencia escrito también en **Blood** con **`http` + `bsqlite`** (`server/`).
 
-El **motor de generación está escrito en [Blood](https://bloodlang.com)** (lenguaje experimental, pre-alpha 0.0.25) y se compila a **WebAssembly**. La interfaz está hecha en **React 19 + Vite 8**.
+## Stack real
+
+| Capa | Tecnología | Detalle |
+| --- | --- | --- |
+| **Motor de dominio (WASM)** | Blood `0.0.25` → WebAssembly | `12` archivos `.blood` (`5.026` líneas, `176 KB`), `15` símbolos FFI (`src/engine/janulus_engine.wasm`) |
+| **Servidor SQLite local (opcional)** | Blood `0.0.25` (`http` + `bsqlite`) | `2` archivos `.blood` (`457` líneas, `15 KB`), binario nativo en `data/janulus-server` (`127.0.0.1:3001`) |
+| **Interfaz web** | React 19 + Vite 8 + CSS puro | Router SPA `/` (`9` secciones), dashboard glass editorial en `/` y `/progreso`, Web Speech API y `MediaRecorder` |
+| **IA local (opcional)** | Ollama | Prof. Julian bilingüe, roleplay, retelling y feedback de exámenes (`qwen3.5:0.8b`, `gpt-oss:20b`) |
+| **Pipeline de contenido** | Python (`scripts/content/`) | Generadores portables y validadores para regenerar `public/data/` en local |
+
+> **Nota sobre GitHub Languages:** GitHub Linguist todavía no reconoce la extensión `.blood`, por eso la barra lateral de GitHub muestra solo JavaScript, CSS, Python y Shell aunque el repositorio contiene **5.483 líneas (`191.7 KB`) de código Blood**.
+
+## Secciones
+
+- **`/` (`Hoy`)**: coach diario con modos `18 / 60 / 120 min`, metas diarias por vía, bloques accionables, racha y misiones del día.
+- **`/practica`**: generación de matrices en `+`, `−` y `?` vía Blood/WASM, modos `ES → EN`, `Hueco` y `Leer / Shadowing`, trampas L1→L2 y calificación SM-2.
+- **`/oido`**: dictado con diff LCS en Blood/WASM, detección de *connected speech*, shadowing con grabación local y clips de YouTube.
+- **`/habla`**: **Prof. Julian** bilingüe (contexto real del progreso), roleplay dirigido, resumen de historias y registro de errores.
+- **`/estudio`**: gramática formateada, workbook vinculado, vocabulario y biblioteca IELTS con navegación por árbol (`BranchedMenu`).
+- **`/examenes`**: parciales/finales por etapa y simulacros cronometrados con rúbrica determinística en Blood + feedback opcional de Ollama.
+- **`/matriz`**: editor de bloques `sujeto × patrón × acción` persistido sin perder el progreso SRS.
+- **`/progreso`**: dashboard glass con gráfico real de flujo (`Input` vs `Output + Fluidez`), metas por vía (`Hoy` / `Total`), retención real, leeches, skyline, respaldo `.json`, exportación a **Anki `.tsv`** y sincronización **SQLite local**.
+- **`/docs`**: guía del método y criterios de aprendizaje.
 
 ## Cómo ejecutar
 
-Requisitos: [Bun](https://bun.sh) para instalar dependencias y ejecutar scripts.
+Requisitos: [Bun](https://bun.sh).
 
 ```bash
 bun install
 bun run dev        # desarrollo en http://localhost:5173
-bun run build      # build de producción en dist/
-bun run preview    # sirve dist/ (por defecto en 4173)
 bun run lint       # oxlint
+bun test           # suite de tests (68 tests)
+bun run build      # build de producción en dist/
 ```
 
 El WASM ya compilado vive en `src/engine/janulus_engine.wasm`, así que **no necesitas Blood para usar la app**.
 
-## Datos de estudio (`public/data/`)
+### Persistencia local con Blood + `bsqlite` (opcional)
 
-Los JSON de `public/data/` se generan a partir de material de estudio de terceros (PDFs y Excel), por lo que **están excluidos del repositorio público** vía `.gitignore`. Si quieres regenerarlos en local, coloca los archivos fuente en `sources/` (o define `JANULUS_SOURCES_DIR` y `JANULUS_IELTS_DIR`) y ejecuta:
+Por defecto todo se guarda en `localStorage` (con respaldo manual `.json` e indicador semanal en `/progreso`). Para activar sincronización automática contra SQLite local (`data/janulus.sqlite`, excluido de git):
+
+```bash
+bun run server:build   # compila server/ con Blood 0.0.25 -> data/janulus-server
+bun run server:start   # inicia HTTP en http://127.0.0.1:3001
+```
+
+Con el servidor levantado, Vite hace proxy de `/api → http://127.0.0.1:3001` y la app hidrata/sincroniza automáticamente las 17 claves `janulus.*` (incluyendo flush al cerrar la pestaña).
+
+### Recompilar el motor Blood (WASM)
+
+Solo si modificas `engine/*.blood`. Requiere Blood `0.0.25+` y, en macOS, `llvm` + `lld` (`wasm-ld`) de Homebrew:
+
+```bash
+bun run engine:test    # pruebas nativas de Blood (27 tests)
+bun run engine:build   # test + build -> src/engine/janulus_engine.wasm
+```
+
+### Datos de estudio (`public/data/`)
+
+Los JSON de `public/data/` se generan a partir de material de estudio de terceros (PDFs y Excel), por lo que **están excluidos del repositorio público** vía `.gitignore`. Para regenerarlos en local, coloca tus archivos fuente en `sources/` (o define `JANULUS_SOURCES_DIR` y `JANULUS_IELTS_DIR`) y ejecuta:
 
 ```bash
 bash scripts/content/build_all.sh
@@ -37,64 +75,41 @@ python3 scripts/content/build_ielts_tests.py
 python3 scripts/content/validate_ielts.py
 ```
 
-## Recompilar el motor Blood
-
-Solo si vas a modificar `engine/main.blood`. Requiere Blood 0.0.25+ en `PATH` (en esta máquina está en `~/.blood/bin`) y, en macOS, `llvm` + `lld` de Homebrew (`/opt/homebrew/opt/llvm/bin/clang`, `/opt/homebrew/bin/wasm-ld`).
-
-```bash
-bun run engine:test    # pruebas del lenguaje
-bun run engine:build   # ejecuta tests y compila a src/engine/janulus_engine.wasm
-```
-
-`scripts/build-engine.sh` exporta `BLOOD_CC` y `BLOOD_WASM_LD` automáticamente si detecta las rutas de Homebrew.
-
-## Qué hace
-
-- **Práctica**: muestra una frase a la vez (sujeto dorado, modal celeste, acción violeta), la lee en voz alta con la Web Speech API, y te deja marcarla como *Repasar* o *La sé*. Atajos: `Espacio` escucha, `→` siguiente, `1` repasar, `2` la sé.
-- **Filtros**: todas, pendientes y aprendidas; mazo barajado de forma determinista.
-- **Matriz**: editor de las tres columnas (agregar/eliminar filas, sujeto en tercera persona con conjugación automática del modal, pistas en español). Por defecto 6 sujetos × 6 modales × 12 acciones = **432 frases**.
-- **Progreso**: porcentaje aprendido, estados y listas agrupadas, con opción de reiniciar.
-
-Los datos (matriz, progreso, voz, velocidad) se guardan en `localStorage`. El progreso se indexa por el texto en inglés de la frase, así que editar la matriz no borra lo aprendido en las frases que siguen existiendo.
-
 ## Arquitectura
 
-```
-engine/
-  package.blood            manifiesto (declara los símbolos exportados)
-  main.blood               motor: expansión de la matriz, JSON, ABI, tests
+```text
+engine/                     Blood 0.0.25 -> WASM (ABI v0.6.0, 15 símbolos FFI)
+  main.blood                generación v1/v2, diff LCS, SM-2 base y janulus_root
+  strands.blood             cálculo de las 4 vías de Paul Nation
+  coach.blood               calendario gregoriano, racha, semana y plan diario
+  gamification.blood        XP, niveles, rangos, combos, misiones y freezes
+  srs.blood                 glosas legacy, sugerencia de grado, stats y preview
+  listening.blood           connected speech, parser SRT/VTT/YouTube y IDs
+  voices.blood              filtrado y ranking de voces naturales
+  science.blood             trampas L1->L2, cloze, maestría y placement
+  exams.blood               puntaje objetivo, rúbrica heurística y floor IELTS
+  format.blood              formateo editorial de gramática e IELTS
+  tutor_context.blood       guía contextual, roadmap y estado de Prof. Julian
+server/                     Blood 0.0.25 native binary (http + bsqlite)
+  main.blood                GET /api/health, GET/PUT /api/state (loopback only)
 src/
-  engine/janulus_engine.wasm   motor compilado (generado)
-  engine.js                carga el WASM y expone generatePhrases(matrix)
-  data.js                  matriz por defecto, persistencia, helpers
-  useSpeech.js             Web Speech API (voces, velocidad)
-  App.jsx                  shell, pestañas, estado y progreso
-  components/
-    PracticeView.jsx       tarjeta de práctica, filtros y calificación
-    MatrixView.jsx         editor de la matriz
-    ProgressView.jsx       panel de progreso
-scripts/build-engine.sh    compila Blood → WASM
+  engine/janulus_engine.wasm   binario compilado
+  engine.js                    bootstrap síncrono (initEngine + invokeJsonSync)
+  dbSync.js                    autoguardado en tiempo real hacia SQLite local
+  backup.js                    backup JSON, frescura semanal y export Anki TSV
+  GlassDashboard.css           estilo editorial glass para / y /progreso
+  components/                  vistas React (40 componentes)
+scripts/
+  build-engine.sh              compila engine/ -> WASM
+  content/                     pipeline Python portable
 ```
 
-### ABI del WASM
+## Versionado
 
-```c
-janulus_generate(input_ptr, input_len, out_ptr, out_len) -> u32
-```
+Este proyecto sigue **SemVer** con tags en Git y GitHub Releases:
 
-Recibe un JSON `{"subjects":[...],"modals":[...],"actions":[...]}` y devuelve las frases en JSON. El valor de retorno es la cantidad de bytes necesarios: si no caben en `out_len`, el cliente reintenta con un buffer más grande; los errores vuelven como `{"error":"..."}`. `src/engine.js` administra la memoria con `blood_alloc` / `blood_free`.
-
-### Reglas de conjugación
-
-Cada sujeto tiene `third: true/false`. Cada modal tiene forma base (`want to`) y tercera persona (`wants to`). Si el sujeto es tercera persona se usa la forma de tercera persona; el verbo de la acción no se conjuga. Las pistas en español son literales, bloque a bloque (`yo · querer · aprender inglés`), no traducciones completas.
+- **`v1.0.0`** — motor completo de lógica pura en Blood `0.0.25` (ABI `v0.6.0`), servidor local `http` + `bsqlite` con autoguardado, metas diarias por vía, dashboard editorial glass en `/` y `/progreso`, recuperación de glosas legacy en SRS y pipeline de contenido sanitizado para repositorio público.
 
 ## Alcance y límites
 
-El método sirve para automatizar estructuras frecuentes mediante repetición masiva, no para reemplazar escucha extensiva, lectura ni gramática avanzada. Esta versión cubre frases afirmativas con sujeto + modal + acción; quedan fuera negativas, preguntas, tiempos compuestos y repetición espaciada programada (tipo Anki).
-
-## Ideas para seguir
-
-- Programación de repaso espaciado (SM-2 simplificado) y modo de solo escucha.
-- Formas negativas e interrogativas como bloques opcionales.
-- Exportar/importar matriz y progreso, o exportar a Anki.
-- Empaquetado de escritorio con Tauri (se descartó por ahora).
+Janulus acelera la automatización de estructuras, el hábito diario y el seguimiento objetivo de las 4 vías, pero **no reemplaza** el input nativo extenso ni la conversación real con personas. Las voces sintéticas y la IA local funcionan como andamiaje de práctica diaria.
