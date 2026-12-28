@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { detectConnectedSpeech } from '../listening.js'
+import { lookupPresetPhraseMeta } from '../presets.js'
 import { detectL1Trap, getRecallVerdict } from '../science.js'
 import { isLeech, normalizeLegacyGloss, previewIntervals, suggestGrade } from '../srs.js'
 import { useMic } from '../useMic.js'
@@ -12,7 +13,7 @@ const KIND_LABEL = {
   speaking: 'Habla',
 }
 
-function getCardData(item) {
+function getCardData(item, activePhraseMap) {
   const meta = item?.meta || {}
   const kind = item?.kind || 'phrase'
   if (kind === 'vocab') {
@@ -26,6 +27,7 @@ function getCardData(item) {
       extra: meta.exampleEn || '',
       audioText: meta.exampleEn || enPart.trim(),
       blindAudio: false,
+      recoveredMeta: null,
     }
   }
   if (kind === 'wb') {
@@ -37,6 +39,7 @@ function getCardData(item) {
       extra: '',
       audioText: meta.answer || '',
       blindAudio: false,
+      recoveredMeta: null,
     }
   }
   if (kind === 'listening') {
@@ -48,32 +51,87 @@ function getCardData(item) {
       extra: normalizeLegacyGloss(meta.es || ''),
       audioText: meta.text || '',
       blindAudio: true,
+      recoveredMeta: null,
     }
   }
   if (kind === 'speaking') {
+    const answer = meta.text || meta.better || item.key.replace(/^speaking:/, '')
+    const prompt = meta.prompt || meta.heard || meta.es || ''
+    if (!prompt && answer) {
+      return {
+        promptLabel: 'Escuchá sin leer y repetí la versión natural',
+        prompt: 'Sin consigna guardada: escuchá el audio primero.',
+        subPrompt: '',
+        answer,
+        extra: meta.whyEs || '',
+        audioText: answer,
+        blindAudio: true,
+        recoveredMeta: null,
+      }
+    }
     return {
       promptLabel: 'Decí la versión natural en voz alta',
-      prompt: meta.prompt || meta.heard || meta.es || 'Formulá la frase en inglés.',
+      prompt: prompt || 'Formulá la frase en inglés.',
       subPrompt: '',
-      answer: meta.text || meta.better || item.key.replace(/^speaking:/, ''),
+      answer,
       extra: meta.whyEs || '',
-      audioText: meta.text || meta.better || '',
+      audioText: answer,
       blindAudio: false,
+      recoveredMeta: null,
     }
   }
+  const answer = meta.text || item.key.replace(/^phrase:/, '')
+  let esGloss = meta.es ? normalizeLegacyGloss(meta.es) : ''
+  let level = meta.level || ''
+  let topicId = meta.topicId || ''
+  let recoveredMeta = null
+
+  if (!esGloss && answer) {
+    const normKey = answer.trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').toLowerCase()
+    const fromActive = activePhraseMap?.get(normKey)
+    const fallback = fromActive || lookupPresetPhraseMeta(answer)
+    if (fallback?.es) {
+      esGloss = normalizeLegacyGloss(fallback.es)
+      level = level || fallback.level || ''
+      topicId = topicId || fallback.topicId || ''
+      recoveredMeta = {
+        ...meta,
+        text: answer,
+        es: esGloss,
+        ...(level ? { level } : {}),
+        ...(topicId ? { topicId } : {}),
+      }
+    }
+  }
+
+  if (!esGloss) {
+    return {
+      promptLabel: 'Escuchá sin leer y repetí o escribí la frase',
+      prompt: 'Sin pista en español guardada: reproducí el audio primero.',
+      subPrompt: level ? `Nivel ${level}${topicId ? ` · ${topicId}` : ''}` : '',
+      answer,
+      extra: '',
+      audioText: answer,
+      blindAudio: true,
+      recoveredMeta: null,
+    }
+  }
+
   return {
     promptLabel: 'Producí la frase en inglés (sin traducir palabra por palabra)',
-    prompt: normalizeLegacyGloss(meta.es || 'Recordá esta estructura'),
-    subPrompt: meta.level ? `Nivel ${meta.level}${meta.topicId ? ` · ${meta.topicId}` : ''}` : '',
-    answer: meta.text || item.key.replace(/^phrase:/, ''),
+    prompt: esGloss,
+    subPrompt: level ? `Nivel ${level}${topicId ? ` · ${topicId}` : ''}` : '',
+    answer,
     extra: '',
-    audioText: meta.text || '',
+    audioText: answer,
     blindAudio: false,
+    recoveredMeta,
   }
 }
 
 export default function ReviewQueueModal({
   items,
+  phrases = [],
   title = 'Repaso científico (SRS entrelazado)',
   speech,
   onGradeItem,
@@ -88,8 +146,20 @@ export default function ReviewQueueModal({
   const inputRef = useRef(null)
   const mic = useMic({ lang: 'en-US' })
 
+  const activePhraseMap = useMemo(() => {
+    const map = new Map()
+    for (const p of phrases || []) {
+      if (!p?.text || !p?.es) continue
+      const k = String(p.text).trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').toLowerCase()
+      if (!map.has(k)) {
+        map.set(k, { es: p.es, level: p.level || '', topicId: p.topic_id || '' })
+      }
+    }
+    return map
+  }, [phrases])
+
   const current = queue[idx] || null
-  const card = useMemo(() => (current ? getCardData(current) : null), [current])
+  const card = useMemo(() => (current ? getCardData(current, activePhraseMap) : null), [current, activePhraseMap])
   const intervals = useMemo(() => (current ? previewIntervals(current) : null), [current])
   const l1Trap = useMemo(() => (card?.answer ? detectL1Trap(card.answer) : null), [card])
   const csHits = useMemo(() => (card?.answer ? detectConnectedSpeech(card.answer) : []), [card])
@@ -110,7 +180,7 @@ export default function ReviewQueueModal({
   const handleGrade = (grade) => {
     if (!current) return
     mic.stop()
-    onGradeItem(current.key, grade, current.meta || {}, current.kind || 'phrase')
+    onGradeItem(current.key, grade, card?.recoveredMeta || current.meta || {}, current.kind || 'phrase')
     setDoneCount((n) => n + 1)
     setTyped('')
     setVerdict(null)

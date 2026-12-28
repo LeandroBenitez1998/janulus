@@ -6,6 +6,17 @@ export const IDLE_TIMEOUT_MS = 90 * 1000
 export const MAX_TICK_SECONDS = 30
 export const STRAND_IDS = ['input', 'output', 'focus', 'fluency']
 
+/** Daily minute targets per Paul Nation strand aligned to the active session mode. */
+export const STRAND_DAILY_TARGETS = {
+  express: { input: 5, output: 5, focus: 4, fluency: 4 },
+  deep: { input: 15, output: 15, focus: 15, fluency: 15 },
+  immersion: { input: 35, output: 30, focus: 30, fluency: 25 },
+}
+
+export function getStrandDailyTargets(sessionMode = 'deep') {
+  return STRAND_DAILY_TARGETS[sessionMode] || STRAND_DAILY_TARGETS.deep
+}
+
 const EMPTY_BUCKETS = () => ({ input: 0, output: 0, focus: 0, fluency: 0 })
 
 function safeBucket(entry) {

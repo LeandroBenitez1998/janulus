@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { MATRIX_PRESETS } from './presets.js'
+import { lookupPresetPhraseMeta, MATRIX_PRESETS } from './presets.js'
 
 function pickVerb(pattern, subject, polarity) {
   if (polarity === 'aff') {
@@ -40,5 +40,19 @@ describe('MATRIX_PRESETS integrity', () => {
       }
     }
     expect(duplicates).toEqual([])
+  })
+
+  test('lookupPresetPhraseMeta recovers Spanish glosses for legacy aff, neg, and q phrases', () => {
+    const aff = lookupPresetPhraseMeta('you need to travel to another country')
+    expect(aff?.es).toBe('tú · necesitar · viajar a otro país')
+    expect(aff?.level).toBe('A1')
+
+    const neg = lookupPresetPhraseMeta("she doesn't want to learn English")
+    expect(neg?.es).toBe('ella · no querer · aprender inglés')
+
+    const q = lookupPresetPhraseMeta('Does she want to learn English?')
+    expect(q?.es).toBe('¿ella · querer · aprender inglés?')
+
+    expect(lookupPresetPhraseMeta('completely custom user sentence')).toBeNull()
   })
 })

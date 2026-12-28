@@ -8,6 +8,7 @@ import {
   computePercentages,
   createEmptyStrandsState,
   formatStrandDuration,
+  getStrandDailyTargets,
   MAX_TICK_SECONDS,
   resolveActiveStrand,
 } from './strands.js'
@@ -97,6 +98,18 @@ describe('real-time Paul Nation Four Strands', () => {
     expect(formatStrandDuration(60)).toBe('1 min')
     expect(formatStrandDuration(3900)).toBe('1 h 05 min')
     expect(formatStrandDuration(7200)).toBe('2 h')
+  })
+
+  test('getStrandDailyTargets matches session mode daily totals', () => {
+    const express = getStrandDailyTargets('express')
+    expect(express.input + express.output + express.focus + express.fluency).toBe(18)
+
+    const deep = getStrandDailyTargets('deep')
+    expect(deep.input + deep.output + deep.focus + deep.fluency).toBe(60)
+
+    const immersion = getStrandDailyTargets('immersion')
+    expect(immersion.input + immersion.output + immersion.focus + immersion.fluency).toBe(120)
+    expect(getStrandDailyTargets('unknown')).toEqual(deep)
   })
 
   test('exam:complete event does not falsely inflate totals.speaking or double-credit quests', () => {

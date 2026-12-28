@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { askOllamaBriefing, buildDailyPlan, getLocalBriefing, SESSION_MODES } from '../coach.js'
 import { loadErrorLog } from '../ollama.js'
 import { computeTopicMastery } from '../science.js'
-import { computeFourStrandsFromTime } from '../strands.js'
+import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
 import { formatInterval } from '../srs.js'
 import DailyQuestsCard from './DailyQuestsCard.jsx'
 import NumberTicker from './NumberTicker.jsx'
@@ -70,8 +70,12 @@ export default function TodayView({
 
   const localBriefing = useMemo(() => getLocalBriefing(plan), [plan])
   const strands = useMemo(
-    () => computeFourStrandsFromTime(strandsState, { scope: 'all' }),
+    () => computeFourStrandsFromTime(strandsState, { scope: 'today' }),
     [strandsState],
+  )
+  const strandTargets = useMemo(
+    () => getStrandDailyTargets(coachState?.sessionMode || 'deep'),
+    [coachState?.sessionMode],
   )
   const aiBriefing =
     coachState?.lastBriefing?.day === plan.day ? coachState.lastBriefing : null
@@ -167,8 +171,11 @@ export default function TodayView({
           <p className="muted small">
             {LEVEL_META[activeLevel]}
             {strands.totalSeconds > 0 && (
-              <> · Vía a reforzar: <strong>{strands.weakest.label}</strong> ({strands.weakest.pct}%)</>
+              <> · Vía a reforzar hoy: <strong>{strands.weakest.label}</strong> ({strands.weakest.formattedTime} / {strandTargets[strands.weakest.id]} min)</>
             )}
+          </p>
+          <p className="muted mono small" style={{ marginTop: 4 }}>
+            Meta por vía hoy ({plan.totalMinutes} min): Input {strandTargets.input}m · Output {strandTargets.output}m · Foco {strandTargets.focus}m · Fluidez {strandTargets.fluency}m
           </p>
         </div>
 

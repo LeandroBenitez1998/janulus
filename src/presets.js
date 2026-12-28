@@ -772,3 +772,72 @@ export const DEFAULT_PRESET_ID = 'present-simple'
 export function getPreset(id) {
   return MATRIX_PRESETS.find((p) => p.id === id) || MATRIX_PRESETS[0]
 }
+
+function normLookupText(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '').toLowerCase()
+}
+
+function pickAff(subj, pat) {
+  if (subj.third) return pat.third || pat.text
+  if (subj.first) return pat.first || pat.text
+  return pat.text
+}
+
+function pickNeg(subj, pat) {
+  if (subj.third) return pat.neg_third || pat.neg || ''
+  if (subj.first) return pat.neg_first || pat.neg || ''
+  return pat.neg || ''
+}
+
+function pickQAux(subj, pat) {
+  if (subj.third) return pat.q_aux_third || pat.q_aux || ''
+  if (subj.first) return pat.q_aux_first || pat.q_aux || ''
+  return pat.q_aux || ''
+}
+
+let presetGlossIndex = null
+
+/**
+ * Recovers { es, level, topicId } for legacy SRS phrase entries missing `meta.es`
+ * by indexing all preset matrix combinations (aff / neg / q).
+ */
+export function lookupPresetPhraseMeta(phraseText) {
+  const key = normLookupText(phraseText)
+  if (!key) return null
+  if (!presetGlossIndex) {
+    presetGlossIndex = new Map()
+    for (const preset of MATRIX_PRESETS) {
+      for (const s of preset.subjects || []) {
+        for (const p of preset.patterns || []) {
+          for (const a of preset.actions || []) {
+            const aff = `${s.text} ${pickAff(s, p)} ${a.text}`.trim()
+            const baseMeta = { level: p.level || preset.level, topicId: p.topic_id || '' }
+            const affKey = normLookupText(aff)
+            if (!presetGlossIndex.has(affKey)) {
+              presetGlossIndex.set(affKey, { ...baseMeta, es: `${s.es} · ${p.es} · ${a.es}` })
+            }
+            const negForm = pickNeg(s, p)
+            if (negForm) {
+              const neg = `${s.text} ${negForm} ${a.text}`.trim()
+              const negKey = normLookupText(neg)
+              const negEs = /^no\s/i.test(p.es) ? p.es : `no ${p.es}`
+              if (!presetGlossIndex.has(negKey)) {
+                presetGlossIndex.set(negKey, { ...baseMeta, es: `${s.es} · ${negEs} · ${a.es}` })
+              }
+            }
+            const qAux = pickQAux(s, p)
+            if (qAux) {
+              const qMid = p.q_verb ? ` ${p.q_verb}` : ''
+              const q = `${qAux} ${s.text}${qMid} ${a.text}`.trim()
+              const qKey = normLookupText(q)
+              if (!presetGlossIndex.has(qKey)) {
+                presetGlossIndex.set(qKey, { ...baseMeta, es: `¿${s.es} · ${p.es} · ${a.es}?` })
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return presetGlossIndex.get(key) || null
+}
