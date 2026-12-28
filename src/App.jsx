@@ -71,10 +71,13 @@ import {
   titleForTab,
 } from './router.js'
 import { useSpeech } from './useSpeech.js'
+import { useAutoCoach } from './useAutoCoach.js'
 import { useStrandTracker } from './useStrandTracker.js'
+import AutoCoachCard from './components/AutoCoachCard.jsx'
 import CelebrationLayer from './components/CelebrationLayer.jsx'
 import DocsView from './components/DocsView.jsx'
 import DopamineHud from './components/DopamineHud.jsx'
+import FocusTimerPill from './components/FocusTimerPill.jsx'
 import ExamsView from './components/ExamsView.jsx'
 import FeedbackBanner from './components/FeedbackBanner.jsx'
 import GooeyNav from './components/GooeyNav.jsx'
@@ -161,6 +164,7 @@ export default function App() {
   const seqRef = useRef(0)
   const bannerTimerRef = useRef(null)
   const speech = useSpeech()
+  const autoCoach = useAutoCoach({ activeLevel })
 
   useEffect(() => {
     gameRef.current = game
@@ -754,14 +758,21 @@ export default function App() {
             </div>
           </div>
 
-          <DopamineHud
-            game={game}
-            streak={streak}
-            soundEnabled={game.soundEnabled !== false}
-            onToggleSound={handleToggleSound}
-            onOpenProgress={() => setTab('progress')}
-            pulseKey={hudPulse}
-          />
+          <div className="topbar-controls">
+            <FocusTimerPill
+              onComplete={(mins) =>
+                showToast(`Bloque de ${mins} min listo · Descansá 2–5 min`)
+              }
+            />
+            <DopamineHud
+              game={game}
+              streak={streak}
+              soundEnabled={game.soundEnabled !== false}
+              onToggleSound={handleToggleSound}
+              onOpenProgress={() => setTab('progress')}
+              pulseKey={hudPulse}
+            />
+          </div>
         </div>
 
         <GooeyNav
@@ -805,6 +816,16 @@ export default function App() {
         </div>
       )}
 
+      <AutoCoachCard
+        enabled={autoCoach.enabled}
+        status={autoCoach.status}
+        review={autoCoach.review}
+        visible={autoCoach.visible}
+        speech={speech}
+        onToggleEnabled={autoCoach.toggleEnabled}
+        onDismiss={autoCoach.dismiss}
+      />
+
       <main id="main-content" tabIndex={-1} className="content">
         {tab === 'today' && (
           <TodayView
@@ -846,6 +867,7 @@ export default function App() {
             onGradePhrase={handleGradePhrase}
             onOpenStudy={handleOpenStudy}
             onModeChange={setPracticeMode}
+            onMistake={autoCoach.reportMistake}
             speech={speech}
           />
         )}
@@ -859,6 +881,7 @@ export default function App() {
             onEnrollSrs={handleEnrollSrs}
             onAddToMatrix={handleAddChunkToMatrix}
             onModeChange={setListeningMode}
+            onMistake={autoCoach.reportMistake}
           />
         )}
         {tab === 'speaking' && (
@@ -977,6 +1000,7 @@ export default function App() {
           title={reviewSession.title}
           speech={speech}
           onGradeItem={handleGradeItem}
+          onMistake={autoCoach.reportMistake}
           onClose={() => {
             playSweep()
             setReviewSession(null)

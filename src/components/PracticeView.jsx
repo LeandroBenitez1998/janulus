@@ -59,6 +59,7 @@ export default function PracticeView({
   onGradePhrase,
   onOpenStudy,
   onModeChange,
+  onMistake,
   speech,
 }) {
   const [studyMode, setStudyMode] = useState('recall')
@@ -168,6 +169,14 @@ export default function PracticeView({
       requestAnimationFrame(() =>
         setReaction({ kind: check.exact || check.accuracy >= 80 ? 'hit' : 'miss' }),
       )
+      if (!check.exact) {
+        onMistake?.({
+          expected: studyMode === 'cloze' && cloze?.answer ? cloze.answer : current.text,
+          heard: typed.trim(),
+          source: 'practica',
+          level: current.level || '',
+        })
+      }
     } else {
       playFill()
     }
@@ -577,6 +586,14 @@ export default function PracticeView({
                   >
                     {speech.speaking ? 'Hablando…' : 'Escuchar'} <kbd>Espacio</kbd>
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    title="Reproduce palabra por palabra con pausas claras"
+                    onClick={() => speech.speakSlowWords(current.text)}
+                  >
+                    Por palabras
+                  </button>
                   <button type="button" className="btn btn-ghost" onClick={goNext}>
                     Otra frase <kbd>→</kbd>
                   </button>
@@ -681,6 +698,14 @@ export default function PracticeView({
               >
                 Probar
               </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                title="Reproduce palabra por palabra con pausas claras"
+                onClick={() => speech.speakSlowWords(currentText || 'Hello, nice to meet you!')}
+              >
+                Por palabras
+              </button>
             </>
           ) : (
             <span className="muted">La síntesis de voz no está disponible en este entorno.</span>
@@ -693,7 +718,7 @@ export default function PracticeView({
           <input
             id="rate"
             type="range"
-            min="0.55"
+            min="0.4"
             max="1.2"
             step="0.05"
             value={speech.rate}

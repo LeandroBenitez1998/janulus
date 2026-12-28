@@ -21,6 +21,7 @@ export default function ListeningView({
   onEnrollSrs,
   onAddToMatrix,
   onModeChange,
+  onMistake,
 }) {
   const [mode, setMode] = useState('dictation')
 
@@ -107,9 +108,21 @@ export default function ListeningView({
       </div>
 
       {mode === 'dictation' ? (
-        <DictationPanel items={items} speech={speech} srs={srs} onGradeItem={onGradeItem} />
+        <DictationPanel
+          items={items}
+          speech={speech}
+          srs={srs}
+          onGradeItem={onGradeItem}
+          onMistake={onMistake}
+        />
       ) : mode === 'shadowing' ? (
-        <ShadowingPanel items={items} speech={speech} srs={srs} onGradeItem={onGradeItem} />
+        <ShadowingPanel
+          items={items}
+          speech={speech}
+          srs={srs}
+          onGradeItem={onGradeItem}
+          onMistake={onMistake}
+        />
       ) : mode === 'ielts-audio' ? (
         <IeltsAudioPanel />
       ) : (

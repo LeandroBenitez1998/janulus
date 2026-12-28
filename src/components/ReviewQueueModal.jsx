@@ -135,6 +135,7 @@ export default function ReviewQueueModal({
   title = 'Repaso científico (SRS entrelazado)',
   speech,
   onGradeItem,
+  onMistake,
   onClose,
 }) {
   const [queue] = useState(() => items || [])
@@ -169,7 +170,16 @@ export default function ReviewQueueModal({
     if (!card) return
     mic.stop()
     if (typed.trim() && card.answer) {
-      setVerdict(getRecallVerdict(typed, card.answer))
+      const v = getRecallVerdict(typed, card.answer)
+      setVerdict(v)
+      if (!v.exact) {
+        onMistake?.({
+          expected: card.answer,
+          heard: typed.trim(),
+          source: 'srs',
+          level: card.level || '',
+        })
+      }
     }
     setRevealed(true)
     if (card.audioText && !card.blindAudio) {
@@ -290,9 +300,19 @@ export default function ReviewQueueModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
-                    onClick={() => speech.speak(card.audioText, { rate: 0.7 })}
+                    onClick={() =>
+                      speech.speak(card.audioText, { rate: Math.min(speech.rate, 0.65) })
+                    }
                   >
-                    Lento (0.7×)
+                    Lento ({Math.min(speech.rate, 0.65).toFixed(2)}×)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    title="Reproduce palabra por palabra con pausas claras"
+                    onClick={() => speech.speakSlowWords(card.audioText)}
+                  >
+                    Por palabras
                   </button>
                 </div>
               )}

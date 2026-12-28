@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  buildAutoMistakeMessages,
   buildRoleplaySystem,
+  parseAutoMistakeJson,
   parseFeedbackJson,
   pickDefaultModel,
 } from './ollama.js'
@@ -40,5 +42,30 @@ describe('ollama helpers', () => {
     expect(prompt).toContain('A2')
     expect(prompt).toContain('would like to, can')
     expect(prompt).toContain('Do NOT correct grammar')
+  })
+
+  test('buildAutoMistakeMessages stays honest for shadowing transcripts', () => {
+    const { system, messages } = buildAutoMistakeMessages({
+      expected: 'she wants to go home',
+      heard: 'she want go home',
+      source: 'shadowing',
+      level: 'A1',
+    })
+    expect(system).toContain('NOT raw audio')
+    expect(messages[0].content).toContain('she wants to go home')
+    expect(messages[0].content).toContain('she want go home')
+  })
+
+  test('parseAutoMistakeJson handles fenced JSON and plain fallback', () => {
+    const fenced = '```json\n{"whyEs":"Faltó la -s y to.","tipEs":"Decilo despacio.","better":"she wants to go home"}\n```'
+    const parsed = parseAutoMistakeJson(fenced, 'fallback')
+    expect(parsed.rawFallback).toBe(false)
+    expect(parsed.whyEs).toBe('Faltó la -s y to.')
+    expect(parsed.better).toBe('she wants to go home')
+
+    const plain = parseAutoMistakeJson('Simple explanation', 'expected text')
+    expect(plain.rawFallback).toBe(true)
+    expect(plain.whyEs).toBe('Simple explanation')
+    expect(plain.better).toBe('expected text')
   })
 })

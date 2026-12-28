@@ -3,7 +3,7 @@ import { shuffle } from '../data.js'
 import { detectConnectedSpeech, diffDictation } from '../listening.js'
 import { getStatus, listeningKey } from '../srs.js'
 
-export default function DictationPanel({ items, speech, srs, onGradeItem }) {
+export default function DictationPanel({ items, speech, srs, onGradeItem, onMistake }) {
   const [seed, setSeed] = useState(0)
   const [cursor, setCursor] = useState(0)
   const [input, setInput] = useState('')
@@ -34,8 +34,9 @@ export default function DictationPanel({ items, speech, srs, onGradeItem }) {
   const status = getStatus(srs, key)
   const speechHits = detectConnectedSpeech(current.text)
 
+  const slowTargetRate = Math.min(speech.rate, 0.65)
   const play = (useSlow = slowRate) => {
-    speech.speak(current.text, { rate: useSlow ? 0.68 : speech.rate })
+    speech.speak(current.text, { rate: useSlow ? slowTargetRate : speech.rate })
   }
 
   const resetForNext = (nextIdx) => {
@@ -53,6 +54,14 @@ export default function DictationPanel({ items, speech, srs, onGradeItem }) {
     setResult(diff)
     setRevealed(true)
     setGraded(true)
+    if (!diff.exact) {
+      onMistake?.({
+        expected: current.text,
+        heard: input.trim(),
+        source: 'dictado',
+        level: current.level || '',
+      })
+    }
     onGradeItem(
       key,
       diff.exact ? 'easy' : diff.accuracy >= 80 ? 'good' : 'again',
@@ -122,12 +131,22 @@ export default function DictationPanel({ items, speech, srs, onGradeItem }) {
         <button
           type="button"
           className={`btn btn-ghost ${slowRate ? 'btn-toggled' : ''}`}
+          aria-pressed={slowRate}
           onClick={() => {
-            setSlowRate((v) => !v)
-            play(true)
+            const next = !slowRate
+            setSlowRate(next)
+            play(next)
           }}
         >
-          Lento (0.68×)
+          Lento ({slowTargetRate.toFixed(2)}×)
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          title="Reproduce palabra por palabra con pausas claras"
+          onClick={() => speech.speakSlowWords(current.text)}
+        >
+          Por palabras
         </button>
         <button
           type="button"

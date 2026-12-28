@@ -7,7 +7,7 @@ import { useMic } from '../useMic.js'
 const REPEATS = [1, 2, 3]
 const GAPS = [1500, 2500, 3500]
 
-export default function ShadowingPanel({ items, speech, srs, onGradeItem }) {
+export default function ShadowingPanel({ items, speech, srs, onGradeItem, onMistake }) {
   const [seed, setSeed] = useState(0)
   const [cursor, setCursor] = useState(0)
   const [repeats, setRepeats] = useState(2)
@@ -140,6 +140,14 @@ export default function ShadowingPanel({ items, speech, srs, onGradeItem }) {
   const toggleMicCheck = () => {
     if (mic.listening) {
       mic.stop()
+      if (spoken.trim() && micResult && !micResult.exact && micResult.accuracy < 90) {
+        onMistake?.({
+          expected: current.text,
+          heard: spoken.trim(),
+          source: 'shadowing',
+          level: current.level || '',
+        })
+      }
       return
     }
     stopLoop()

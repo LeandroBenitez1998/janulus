@@ -25,6 +25,18 @@ export function useSpeech() {
   })
   const [speaking, setSpeaking] = useState(false)
   const speakingRef = useRef(false)
+  const seqRef = useRef(0)
+  const pauseTimerRef = useRef(null)
+
+  const clearScheduled = useCallback(() => {
+    seqRef.current += 1
+    if (pauseTimerRef.current != null) {
+      window.clearTimeout(pauseTimerRef.current)
+      pauseTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => clearScheduled(), [clearScheduled])
 
   useEffect(() => {
     if (!synth) return
@@ -38,26 +50,37 @@ export function useSpeech() {
   const activeVoice = useMemo(() => pickBestVoice(rawVoices, savedURI), [rawVoices, savedURI])
   const voiceURI = activeVoice?.voiceURI || ''
 
+  const pickVoiceAndLang = useCallback(
+    (opts = {}) => {
+      if (opts.lang && String(opts.lang).toLowerCase().startsWith('es')) {
+        const esVoices = rawVoices.filter((v) => /^es[-_]/i.test(v.lang))
+        const chosen =
+          esVoices.find(
+            (v) =>
+              /es[-_](AR|MX|US)/i.test(v.lang) &&
+              !/novelty|zarvox|bells|bubbles|cellos|trinoids|whisper|boing/i.test(v.name),
+          ) ||
+          esVoices[0] ||
+          null
+        return { chosen, lang: chosen?.lang || opts.lang }
+      }
+      const chosen = opts.voiceURI
+        ? voices.find((v) => v.voiceURI === opts.voiceURI) || activeVoice
+        : activeVoice
+      return { chosen, lang: chosen?.lang || 'en-US' }
+    },
+    [rawVoices, voices, activeVoice],
+  )
+
   const speak = useCallback(
     (text, opts = {}) => {
       if (!synth || !text) return
+      clearScheduled()
       synth.cancel()
       playRoll()
       const u = new SpeechSynthesisUtterance(text)
-      let chosen = null
-      if (opts.lang && String(opts.lang).toLowerCase().startsWith('es')) {
-        const esVoices = rawVoices.filter((v) => /^es[-_]/i.test(v.lang))
-        chosen =
-          esVoices.find((v) => /es[-_](AR|MX|US)/i.test(v.lang) && !/novelty|zarvox|bells|bubbles|cellos|trinoids|whisper|boing/i.test(v.name)) ||
-          esVoices[0] ||
-          null
-        u.lang = chosen?.lang || opts.lang
-      } else {
-        chosen = opts.voiceURI
-          ? voices.find((v) => v.voiceURI === opts.voiceURI) || activeVoice
-          : activeVoice
-        u.lang = chosen?.lang || 'en-US'
-      }
+      const { chosen, lang } = pickVoiceAndLang(opts)
+      u.lang = lang
       if (chosen) u.voice = chosen
       u.rate = opts.rate ?? rate
       u.onstart = () => {
@@ -76,15 +99,73 @@ export function useSpeech() {
       }
       synth.speak(u)
     },
-    [synth, rawVoices, voices, activeVoice, rate],
+    [synth, clearScheduled, pickVoiceAndLang, rate],
+  )
+
+  /** Speaks one word at a time with explicit pauses so macOS voices stay intelligible. */
+  const speakSlowWords = useCallback(
+    (text, opts = {}) => {
+      if (!synth || !text) return
+      const words = String(text)
+        .trim()
+        .split(/\s+/)
+        .filter((w) => /[A-Za-z0-9ÁÉÍÓÚáéíóúñÑ]/.test(w))
+      if (!words.length) return
+
+      clearScheduled()
+      const runId = seqRef.current
+      synth.cancel()
+      playRoll()
+
+      const { chosen, lang } = pickVoiceAndLang(opts)
+      const wordRate = Math.min(opts.rate ?? rate, 0.72)
+      const gapMs = opts.gapMs ?? 380
+      speakingRef.current = true
+      setSpeaking(true)
+
+      const speakNext = (index) => {
+        if (runId !== seqRef.current) return
+        if (index >= words.length) {
+          speakingRef.current = false
+          setSpeaking(false)
+          opts.onEnd?.()
+          return
+        }
+        const u = new SpeechSynthesisUtterance(words[index])
+        u.lang = lang
+        if (chosen) u.voice = chosen
+        u.rate = wordRate
+        u.onend = () => {
+          if (runId !== seqRef.current) return
+          if (index + 1 >= words.length) {
+            speakingRef.current = false
+            setSpeaking(false)
+            opts.onEnd?.()
+            return
+          }
+          pauseTimerRef.current = window.setTimeout(() => speakNext(index + 1), gapMs)
+        }
+        u.onerror = () => {
+          if (runId !== seqRef.current) return
+          speakingRef.current = false
+          setSpeaking(false)
+          opts.onError?.()
+        }
+        synth.speak(u)
+      }
+
+      speakNext(0)
+    },
+    [synth, clearScheduled, pickVoiceAndLang, rate],
   )
 
   const stop = useCallback(() => {
+    clearScheduled()
     if (speakingRef.current) playHold()
     synth?.cancel()
     speakingRef.current = false
     setSpeaking(false)
-  }, [synth])
+  }, [synth, clearScheduled])
 
   const chooseVoice = useCallback((uri) => {
     setSavedURI(uri)
@@ -113,6 +194,7 @@ export function useSpeech() {
     rate,
     changeRate,
     speak,
+    speakSlowWords,
     stop,
     speaking,
   }

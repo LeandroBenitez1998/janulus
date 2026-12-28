@@ -1,6 +1,7 @@
 export const OLLAMA_URL_KEY = 'janulus.ollama.url.v1'
 export const OLLAMA_MODEL_KEY = 'janulus.ollama.model.v1'
 export const ERRORS_KEY = 'janulus.errors.v1'
+export const AUTO_REVIEW_KEY = 'janulus.auto_review.v1'
 export const DEFAULT_OLLAMA_URL = '/ollama'
 
 const PREFERRED_MODELS = ['qwen3.5:0.8b', 'gemma4:e4b', 'gemma4:e2b', 'gemma4:latest', 'gemma4', 'qwen2.5:3b', 'llama3.2:3b']
@@ -32,6 +33,24 @@ export function loadOllamaModel() {
 export function saveOllamaModel(model) {
   try {
     localStorage.setItem(OLLAMA_MODEL_KEY, String(model || '').trim())
+  } catch {
+    /* almacenamiento no disponible */
+  }
+}
+
+export function loadAutoReviewEnabled() {
+  try {
+    const raw = localStorage.getItem(AUTO_REVIEW_KEY)
+    if (raw === null) return true
+    return raw !== '0' && raw !== 'false'
+  } catch {
+    return true
+  }
+}
+
+export function saveAutoReviewEnabled(enabled) {
+  try {
+    localStorage.setItem(AUTO_REVIEW_KEY, enabled ? '1' : '0')
   } catch {
     /* almacenamiento no disponible */
   }
@@ -220,6 +239,112 @@ export function buildRetellFeedbackMessages({ level, storyTitle, storyText, lear
   ].join('\n')
 
   return { system, messages: [{ role: 'user', content: user }] }
+}
+
+const SOURCE_LABELS = {
+  practica: 'practice attempt',
+  dictado: 'dictation attempt',
+  shadowing: 'speech-to-text shadowing transcript (NOT raw audio)',
+  srs: 'spaced-repetition recall attempt',
+}
+
+export function buildAutoMistakeMessages({
+  expected,
+  heard,
+  source = 'practica',
+  level = '',
+  missing = [],
+  extra = [],
+}) {
+  const isVoiceTranscript = source === 'shadowing'
+  const system = isVoiceTranscript
+    ? 'You are a concise, honest English coach for Spanish speakers. You ONLY see a speech-to-text transcript, NOT raw audio. Never invent phonetic claims about vowels or accents you cannot hear; explain ONLY the listed missing/extra words in simple neutral Spanish. Never call prepositions or articles "pronouns".'
+    : 'You are a concise, accurate English coach for Spanish speakers. Explain ONLY the listed missing/extra words in simple neutral Spanish. Never invent grammar rules or call words like "to" or "the" pronouns. Be direct and accurate.'
+  const user = [
+    level ? `CEFR level: ${level}.` : '',
+    `Context: ${SOURCE_LABELS[source] || source}.`,
+    `Target (exact correct sentence): ${String(expected || '').trim()}`,
+    `Learner wrote/said: ${String(heard || '').trim()}`,
+    `Exact missing words: ${missing?.length ? missing.join(', ') : 'none'}.`,
+    `Exact extra words: ${extra?.length ? extra.join(', ') : 'none'}.`,
+    `Return ONLY valid JSON with this exact shape:`,
+    `{`,
+    `  "whyEs": "1 short accurate sentence in neutral Spanish naming the missing or extra words and why they are needed",`,
+    `  "tipEs": "1 short practical tip in Spanish to remember it"`,
+    `}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return { system, messages: [{ role: 'user', content: user }] }
+}
+
+const stripQuotes = (s) => String(s || '').trim().replace(/^["«“]+|["»”]+$/g, '').trim()
+
+export function parseAutoMistakeJson(raw, fallbackBetter = '') {
+  const text = String(raw || '').trim()
+  if (!text) return null
+  const unfenced = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+  const candidates = [unfenced]
+  const start = unfenced.indexOf('{')
+  const end = unfenced.lastIndexOf('}')
+  if (start !== -1 && end > start) candidates.push(unfenced.slice(start, end + 1))
+  for (const cand of candidates) {
+    try {
+      const obj = JSON.parse(cand)
+      if (obj && typeof obj === 'object') {
+        return {
+          whyEs: asText(obj.whyEs),
+          tipEs: asText(obj.tipEs),
+          better: stripQuotes(obj.better) || stripQuotes(fallbackBetter),
+          rawFallback: false,
+        }
+      }
+    } catch {
+      /* continue */
+    }
+  }
+  return {
+    whyEs: unfenced.slice(0, 220),
+    tipEs: '',
+    better: stripQuotes(fallbackBetter),
+    rawFallback: true,
+  }
+}
+
+export async function requestAutoMistakeReview({
+  expected,
+  heard,
+  source = 'practica',
+  level = '',
+  missing = [],
+  extra = [],
+}) {
+  const baseUrl = loadOllamaUrl()
+  const health = await checkOllama(baseUrl)
+  if (!health.ok) {
+    return { ok: false, offline: true, error: health.error || 'Ollama offline' }
+  }
+  const model = pickDefaultModel(health.models, loadOllamaModel())
+  const { system, messages } = buildAutoMistakeMessages({
+    expected,
+    heard,
+    source,
+    level,
+    missing,
+    extra,
+  })
+  const raw = await chatOllama({
+    baseUrl,
+    model,
+    system,
+    messages,
+    temperature: 0.1,
+    jsonMode: true,
+    maxTokens: 140,
+  })
+  const parsed = parseAutoMistakeJson(raw, expected)
+  if (!parsed) return { ok: false, offline: false, error: 'Respuesta vacía del modelo' }
+  return { ok: true, model, ...parsed }
 }
 
 function asText(val) {
