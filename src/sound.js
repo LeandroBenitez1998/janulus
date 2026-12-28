@@ -1,121 +1,186 @@
 /**
- * Zero-dependency Web Audio synthesizer with warm marimba/kalimba chimes.
- * Lazy-initializes AudioContext after the first user interaction.
+ * Sound effects from React Bits Sound Lab (https://reactbits.dev/tools/sound-lab).
+ * The runtime renders each recipe with an OfflineAudioContext and caches the buffer,
+ * so there are no audio files to ship and no external dependencies beyond React Bits' runtime.
  */
 
-let ctx = null
+import { playSound, preloadSound, setSoundMuted } from './sounds/react-bits-sound.js'
+import { RECIPES } from './sounds/recipes.js'
+
 let enabled = true
+let warmed = false
+
+const CORE_SOUNDS = [
+  'pebble',
+  'felt',
+  'tab',
+  'notch',
+  'advance',
+  'fill',
+  'bloom',
+  'crest',
+  'shrug',
+  'glimmer',
+  'breeze',
+  'sweep',
+  'tally',
+  'wrap',
+  'roll',
+  'hold',
+]
 
 export function setSoundEnabled(value) {
   enabled = Boolean(value)
+  setSoundMuted(!enabled)
 }
 
 export function isSoundEnabled() {
   return enabled
 }
 
-function getCtx() {
-  if (!enabled || typeof window === 'undefined') return null
-  const AC = window.AudioContext || window.webkitAudioContext
-  if (!AC) return null
-  if (!ctx) ctx = new AC()
-  if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => {})
+function play(name) {
+  if (!enabled || typeof window === 'undefined') return
+  const recipe = RECIPES[name]
+  if (!recipe) return
+  playSound(recipe).catch(() => {})
+  warmUp()
+}
+
+function warmUp() {
+  if (warmed || typeof window === 'undefined') return
+  warmed = true
+  const preload = () => {
+    for (const name of CORE_SOUNDS) {
+      const recipe = RECIPES[name]
+      if (!recipe) continue
+      try {
+        preloadSound(recipe)
+      } catch {
+        /* audio unavailable */
+      }
+    }
   }
-  return ctx
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(preload, { timeout: 1500 })
+  } else {
+    window.setTimeout(preload, 250)
+  }
 }
 
-function semitoneRatio(steps) {
-  return Math.pow(2, steps / 12)
-}
-
-function playTone(audio, { freq, start = 0, duration = 0.22, gain = 0.14, type = 'triangle' }) {
-  const t0 = audio.currentTime + start
-  const osc = audio.createOscillator()
-  const sub = audio.createOscillator()
-  const env = audio.createGain()
-  const filter = audio.createBiquadFilter()
-
-  filter.type = 'lowpass'
-  filter.frequency.setValueAtTime(Math.min(4800, freq * 4.5), t0)
-
-  osc.type = type
-  osc.frequency.setValueAtTime(freq, t0)
-  sub.type = 'sine'
-  sub.frequency.setValueAtTime(freq * 2, t0)
-
-  const subGain = audio.createGain()
-  subGain.gain.setValueAtTime(0.22, t0)
-
-  env.gain.setValueAtTime(0.0001, t0)
-  env.gain.exponentialRampToValueAtTime(gain, t0 + 0.009)
-  env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration)
-
-  osc.connect(filter)
-  sub.connect(subGain)
-  subGain.connect(filter)
-  filter.connect(env)
-  env.connect(audio.destination)
-
-  osc.start(t0)
-  sub.start(t0)
-  osc.stop(t0 + duration + 0.03)
-  sub.stop(t0 + duration + 0.03)
-}
-
+// Tap
 export function playTick() {
-  const audio = getCtx()
-  if (!audio) return
-  playTone(audio, { freq: 620, duration: 0.06, gain: 0.06, type: 'sine' })
+  play('pebble')
 }
 
+export function playFelt() {
+  play('felt')
+}
+
+// Select / Navigate
+export function playNotch() {
+  play('notch')
+}
+
+export function playTab() {
+  play('tab')
+}
+
+export function playAdvance() {
+  play('advance')
+}
+
+// Type
+export function playFill() {
+  play('fill')
+}
+
+export function playErase() {
+  play('erase')
+}
+
+// Feedback
 export function playCorrect(combo = 1) {
-  const audio = getCtx()
-  if (!audio) return
-  const shift = semitoneRatio(Math.min(9, Math.max(0, combo - 1)) * 0.5)
-  playTone(audio, { freq: 523.25 * shift, start: 0, duration: 0.17, gain: 0.12 })
-  playTone(audio, { freq: 659.25 * shift, start: 0.075, duration: 0.24, gain: 0.13 })
+  void combo
+  play('bloom')
 }
 
 export function playEasy(combo = 1) {
-  const audio = getCtx()
-  if (!audio) return
-  const shift = semitoneRatio(Math.min(9, Math.max(0, combo - 1)) * 0.5)
-  playTone(audio, { freq: 523.25 * shift, start: 0, duration: 0.15, gain: 0.11 })
-  playTone(audio, { freq: 659.25 * shift, start: 0.06, duration: 0.18, gain: 0.12 })
-  playTone(audio, { freq: 783.99 * shift, start: 0.12, duration: 0.3, gain: 0.14 })
+  void combo
+  play('crest')
 }
 
 export function playWrong() {
-  const audio = getCtx()
-  if (!audio) return
-  playTone(audio, { freq: 220, start: 0, duration: 0.16, gain: 0.1, type: 'triangle' })
-  playTone(audio, { freq: 185, start: 0.1, duration: 0.22, gain: 0.09, type: 'sine' })
+  play('shrug')
 }
 
+export function playShake() {
+  play('shake')
+}
+
+// Notify / Progress / Delight
 export function playCombo() {
-  const audio = getCtx()
-  if (!audio) return
-  const notes = [523.25, 659.25, 783.99, 1046.5]
-  notes.forEach((f, i) => {
-    playTone(audio, { freq: f, start: i * 0.065, duration: 0.26, gain: 0.11 })
-  })
+  play('glimmer')
+}
+
+export function playUpgrade() {
+  play('upgrade')
 }
 
 export function playQuest() {
-  const audio = getCtx()
-  if (!audio) return
-  const notes = [587.33, 739.99, 880, 1174.66]
-  notes.forEach((f, i) => {
-    playTone(audio, { freq: f, start: i * 0.075, duration: 0.32, gain: 0.12 })
-  })
+  play('summit')
+}
+
+export function playTreasure() {
+  play('treasure')
 }
 
 export function playCelebration() {
-  const audio = getCtx()
-  if (!audio) return
-  const notes = [523.25, 659.25, 783.99, 987.77, 1046.5]
-  notes.forEach((f, i) => {
-    playTone(audio, { freq: f, start: i * 0.07, duration: i === notes.length - 1 ? 0.55 : 0.28, gain: 0.13 })
-  })
+  play('confetti')
+}
+
+export function playStreak() {
+  play('streak')
+}
+
+export function playPulse() {
+  play('pulse')
+}
+
+export function playOrbit() {
+  play('orbit')
+}
+
+// Motion
+export function playBreeze() {
+  play('breeze')
+}
+
+export function playSweep() {
+  play('sweep')
+}
+
+// Media
+export function playTally() {
+  play('tally')
+}
+
+export function playWrap() {
+  play('wrap')
+}
+
+export function playRoll() {
+  play('roll')
+}
+
+export function playHold() {
+  play('hold')
+}
+
+// Toggle
+export function playClasp() {
+  play('clasp')
+}
+
+export function playUnclasp() {
+  play('unclasp')
 }

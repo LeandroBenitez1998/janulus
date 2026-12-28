@@ -6,6 +6,7 @@ import {
   buildTutorSystemPrompt,
   detectReplyLang,
 } from '../tutorContext.js'
+import { playOrbit } from '../sound.js'
 import { deriveTutorState } from '../tutorState.js'
 import { useMic } from '../useMic.js'
 import TutorAvatar from './TutorAvatar.jsx'
@@ -99,6 +100,7 @@ export default function TutorChatPanel({
     if (overrideText === undefined) setDraft('')
     setError(null)
     setBusy(true)
+    playOrbit()
     try {
       const system = buildTutorSystemPrompt({ snapshot, langMode })
       const reply = await chatOllama({

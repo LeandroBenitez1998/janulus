@@ -30,12 +30,22 @@ import {
   saveGameState,
 } from './gamification.js'
 import {
+  playBreeze,
   playCelebration,
+  playClasp,
   playCombo,
   playCorrect,
   playEasy,
+  playNotch,
+  playPulse,
   playQuest,
+  playStreak,
+  playSweep,
+  playTab,
   playTick,
+  playTreasure,
+  playUnclasp,
+  playUpgrade,
   playWrong,
   setSoundEnabled,
 } from './sound.js'
@@ -167,6 +177,10 @@ export default function App() {
   }, [game.soundEnabled])
 
   useEffect(() => {
+    if (!engine.ready && !engine.error) playPulse()
+  }, [engine.ready, engine.error])
+
+  useEffect(() => {
     let alive = true
     loadCurriculum()
       .then((data) => {
@@ -259,7 +273,7 @@ export default function App() {
       }
 
       if (reward.leveledUp && reward.newLevel) {
-        playCelebration()
+        playUpgrade()
         setConfettiKey((k) => k + 1)
         setModal({
           icon: `${reward.newLevel.level}`,
@@ -269,7 +283,7 @@ export default function App() {
           chip: `${reward.newLevel.xp} XP acumulados`,
         })
       } else if (reward.chestOpened) {
-        playCelebration()
+        playTreasure()
         setConfettiKey((k) => k + 1)
         setModal({
           icon: '◆',
@@ -394,14 +408,14 @@ export default function App() {
     (presetId) => {
       const next = createMatrixFromPreset(presetId)
       updateMatrix(next)
-      playTick()
+      playNotch()
       showToast(`Preset cargado: ${presetId}`)
     },
     [updateMatrix, showToast],
   )
 
   const togglePolarity = useCallback((polId) => {
-    playTick()
+    playNotch()
     setMatrix((prev) => {
       const cur = prev.polarities?.length ? prev.polarities : ['aff']
       const has = cur.includes(polId)
@@ -420,13 +434,13 @@ export default function App() {
   }, [matrix.presetId, updateMatrix])
 
   const handleSelectLevel = useCallback((lv) => {
-    playTick()
+    playNotch()
     setActiveLevel(lv)
     saveActiveLevel(lv)
   }, [])
 
   const handleSelectTopic = useCallback((tid) => {
-    playTick()
+    playNotch()
     setLastTopicId(tid)
     saveLastTopic(tid)
   }, [])
@@ -452,6 +466,7 @@ export default function App() {
       })
       if (!wasDone) {
         const freshStreak = !alreadyClaimed ? logActivity(1) : streak
+        if (freshStreak > streak) playStreak()
         const nextCount = (coachState?.doneBlocks?.[day] || []).length + 1
         dispatchGame(
           { type: 'block:complete', blockId },
@@ -484,9 +499,14 @@ export default function App() {
   const handleToggleSound = useCallback(() => {
     const nextEnabled = gameRef.current.soundEnabled === false
     const next = { ...gameRef.current, soundEnabled: nextEnabled }
-    setSoundEnabled(nextEnabled)
+    if (nextEnabled) {
+      setSoundEnabled(true)
+      playClasp()
+    } else {
+      playUnclasp()
+      setSoundEnabled(false)
+    }
     commitGame(next)
-    if (nextEnabled) playTick()
   }, [commitGame])
 
   const handleSaveBriefing = useCallback((briefing) => {
@@ -498,7 +518,7 @@ export default function App() {
   }, [])
 
   const handleChangeSessionMode = useCallback((modeId) => {
-    playTick()
+    playNotch()
     setCoachState((prev) => {
       const next = { ...prev, sessionMode: modeId }
       saveCoachState(next)
@@ -629,6 +649,7 @@ export default function App() {
       showToast('No tenés repasos vencidos ahora mismo')
       return
     }
+    playBreeze()
     setReviewSession({ title: 'Repaso científico (SRS entrelazado)', items: list })
   }, [showToast, srs])
 
@@ -638,8 +659,19 @@ export default function App() {
       showToast('Sin ítems difíciles por ahora')
       return
     }
+    playBreeze()
     setReviewSession({ title: 'Entrenamiento de ítems difíciles (≥3 fallos)', items: list })
   }, [showToast, srs])
+
+  const openPlacement = useCallback(() => {
+    playBreeze()
+    setShowPlacement(true)
+  }, [])
+
+  const closePlacement = useCallback(() => {
+    playSweep()
+    setShowPlacement(false)
+  }, [])
 
   const handlePlacementComplete = useCallback((result) => {
     setPlacement(result)
@@ -736,7 +768,7 @@ export default function App() {
           items={TABS}
           activeIndex={TABS.findIndex((t) => t.id === tab)}
           onChange={(index) => {
-            playTick()
+            playTab()
             setTab(TABS[index].id)
           }}
           theme="light"
@@ -794,7 +826,7 @@ export default function App() {
             onSaveBriefing={handleSaveBriefing}
             onNavigate={setTab}
             onOpenReviewQueue={openDueReview}
-            onOpenPlacement={() => setShowPlacement(true)}
+            onOpenPlacement={openPlacement}
             onOpenStudy={handleOpenStudy}
             onOpenPractice={() => setTab('practice')}
             onOpenListening={() => setTab('listening')}
@@ -906,7 +938,7 @@ export default function App() {
             streak={streak}
             placement={placement}
             onNavigate={setTab}
-            onOpenPlacement={() => setShowPlacement(true)}
+            onOpenPlacement={openPlacement}
             onOpenLeeches={openLeechReview}
             onResetProgress={resetProgress}
           />
@@ -914,7 +946,7 @@ export default function App() {
         {tab === 'docs' && (
           <DocsView
             onNavigate={setTab}
-            onOpenPlacement={() => setShowPlacement(true)}
+            onOpenPlacement={openPlacement}
           />
         )}
       </main>
@@ -932,16 +964,23 @@ export default function App() {
         confettiKey={confettiKey}
         pops={pops}
         modal={modal}
-        onCloseModal={() => setModal(null)}
+        onCloseModal={() => {
+          playSweep()
+          setModal(null)
+        }}
       />
 
       {reviewSession && (
         <ReviewQueueModal
           items={reviewSession.items}
+          phrases={phrases}
           title={reviewSession.title}
           speech={speech}
           onGradeItem={handleGradeItem}
-          onClose={() => setReviewSession(null)}
+          onClose={() => {
+            playSweep()
+            setReviewSession(null)
+          }}
         />
       )}
 
@@ -949,7 +988,7 @@ export default function App() {
         <PlacementModal
           onComplete={handlePlacementComplete}
           onApplyLevel={handleApplyPlacementLevel}
-          onClose={() => setShowPlacement(false)}
+          onClose={closePlacement}
         />
       )}
 

@@ -18,6 +18,7 @@ import {
   suggestGrade,
 } from '../srs.js'
 import { useMic } from '../useMic.js'
+import { playAdvance, playErase, playFelt, playFill, playNotch, playShake } from '../sound.js'
 import NumberTicker from './NumberTicker.jsx'
 import SpotlightCard from './SpotlightCard.jsx'
 
@@ -126,17 +127,20 @@ export default function PracticeView({
 
   const goNext = () => {
     if (pool.length < 2) return
+    playAdvance()
     setCursor((cursorIndex + 1) % pool.length)
     resetCardState()
   }
 
   const goRandomOrder = () => {
+    playFelt()
     setSeed((s) => s + 1)
     setCursor(0)
     resetCardState()
   }
 
   const chooseFilter = (id) => {
+    playNotch()
     setNow(Date.now())
     setFilter(id)
     setCursor(0)
@@ -144,6 +148,7 @@ export default function PracticeView({
   }
 
   const chooseStudyMode = (mode) => {
+    playNotch()
     setStudyMode(mode)
     resetCardState()
   }
@@ -158,9 +163,13 @@ export default function PracticeView({
           : getRecallVerdict(typed, current.text)
       setVerdict(check)
       setReaction(null)
+      if (check.exact || check.accuracy >= 80) playFill()
+      else playShake()
       requestAnimationFrame(() =>
         setReaction({ kind: check.exact || check.accuracy >= 80 ? 'hit' : 'miss' }),
       )
+    } else {
+      playFill()
     }
     setRevealed(true)
     if (currentText) speech.speak(currentText)
@@ -450,7 +459,11 @@ export default function PracticeView({
                   type="text"
                   className="input"
                   value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    if (next.length < typed.length) playErase()
+                    setTyped(next)
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleCheckOrReveal()
                   }}
@@ -541,7 +554,10 @@ export default function PracticeView({
                   <button
                     type="button"
                     className="link-btn"
-                    onClick={() => setShowEs((v) => !v)}
+                    onClick={() => {
+                      playFelt()
+                      setShowEs((v) => !v)
+                    }}
                   >
                     {showEs ? 'Ocultar glosa' : 'Ver glosa'}
                   </button>

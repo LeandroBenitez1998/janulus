@@ -15,6 +15,7 @@ import {
   buildTutorSystemPrompt,
   detectReplyLang,
 } from '../tutorContext.js'
+import { playBreeze, playOrbit, playSweep } from '../sound.js'
 import { useMic } from '../useMic.js'
 import './TutorDock.css'
 
@@ -121,6 +122,7 @@ export default function TutorDock({
     if (overrideText === undefined) setDraft('')
     setError('')
     setBusy(true)
+    playOrbit()
     try {
       const baseSystem = buildTutorSystemPrompt({ snapshot, langMode })
       const system = `${baseSystem}\n\nCURRENT VIEW IN JANULUS: ${guidance.sectionLabel}. Give practical advice matching what the learner is doing right now.`
@@ -326,6 +328,8 @@ export default function TutorDock({
         type="button"
         className={`tutor-fab ${open ? 'tutor-fab-open' : ''}`}
         onClick={() => {
+          if (open) playSweep()
+          else playBreeze()
           setOpen((v) => !v)
           setDismissedTipTab(tab)
         }}

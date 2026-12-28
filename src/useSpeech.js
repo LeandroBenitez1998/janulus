@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { playHold, playRoll } from './sound.js'
 import { filterNaturalVoices, pickBestVoice } from './voices.js'
 
 const VOICE_KEY = 'janulus.voice.v1'
@@ -23,6 +24,7 @@ export function useSpeech() {
     }
   })
   const [speaking, setSpeaking] = useState(false)
+  const speakingRef = useRef(false)
 
   useEffect(() => {
     if (!synth) return
@@ -40,6 +42,7 @@ export function useSpeech() {
     (text, opts = {}) => {
       if (!synth || !text) return
       synth.cancel()
+      playRoll()
       const u = new SpeechSynthesisUtterance(text)
       let chosen = null
       if (opts.lang && String(opts.lang).toLowerCase().startsWith('es')) {
@@ -57,12 +60,17 @@ export function useSpeech() {
       }
       if (chosen) u.voice = chosen
       u.rate = opts.rate ?? rate
-      u.onstart = () => setSpeaking(true)
+      u.onstart = () => {
+        speakingRef.current = true
+        setSpeaking(true)
+      }
       u.onend = () => {
+        speakingRef.current = false
         setSpeaking(false)
         opts.onEnd?.()
       }
       u.onerror = () => {
+        speakingRef.current = false
         setSpeaking(false)
         opts.onError?.()
       }
@@ -72,7 +80,9 @@ export function useSpeech() {
   )
 
   const stop = useCallback(() => {
+    if (speakingRef.current) playHold()
     synth?.cancel()
+    speakingRef.current = false
     setSpeaking(false)
   }, [synth])
 
