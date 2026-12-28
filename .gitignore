@@ -27,6 +27,7 @@ engine/.blood/
 # Local generated datasets & personal exports (excluded from public repo)
 public/data/
 sources/
+data/
 janulus-backup-*.json
 janulus-anki-*.tsv
 

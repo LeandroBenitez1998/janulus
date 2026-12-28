@@ -1,0 +1,442 @@
+namespace janulus_server
+
+// Local persistence server for Janulus Studio powered by Blood 0.0.25 + http + bsqlite.
+// Listens strictly on 127.0.0.1:3001 (or JANULUS_PORT) and stores allowed janulus.* keys
+// inside data/janulus.sqlite (excluded from git).
+
+const DEFAULT_PORT: u16 = 3001u16
+const MAX_REQUEST_BYTES: u64 = 8 * 1024 * 1024
+const LOOPBACK_IP: u32 = 0x7f00_0001u32
+
+@derive(std.Json)
+pub struct StateEntry {
+    pub key: str
+    pub value: str
+    pub updated_at: i64
+}
+
+@derive(std.Json)
+pub struct PutEntry {
+    pub key: str
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct PutStateReq {
+    pub entries: Vec<PutEntry>
+}
+
+@derive(std.Json)
+pub struct HealthReply {
+    pub ok: bool
+    pub db: str
+    pub engine: str
+    pub keys: u64
+}
+
+@derive(std.Json)
+pub struct StateReply {
+    pub ok: bool
+    pub entries: Vec<StateEntry>
+}
+
+@derive(std.Json)
+pub struct PutReply {
+    pub ok: bool
+    pub saved: u64
+}
+
+@derive(std.Json)
+pub struct ErrReply {
+    pub ok: bool
+    pub error: str
+}
+
+pub fn is_allowed_key(k: str) -> bool {
+    k == "janulus.srs.v1" ||
+    k == "janulus.coach.v1" ||
+    k == "janulus.game.v1" ||
+    k == "janulus.placement.v1" ||
+    k == "janulus.errors.v1" ||
+    k == "janulus.clips.v1" ||
+    k == "janulus.matrix.v2" ||
+    k == "janulus.level.v1" ||
+    k == "janulus.topic.v1" ||
+    k == "janulus.wb_drafts.v1" ||
+    k == "janulus.strands.v1" ||
+    k == "janulus.exams.v1" ||
+    k == "janulus.ollama.url.v1" ||
+    k == "janulus.ollama.model.v1" ||
+    k == "janulus.voice.v1" ||
+    k == "janulus.rate.v1" ||
+    k == "janulus.last_backup_at.v1"
+}
+
+pub fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec(
+        "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"
+    )?
+}
+
+pub fn read_all_entries(mut db: bsqlite.Database) -> Vec<StateEntry> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.returning("SELECT key, value, updated_at FROM kv ORDER BY key")?
+    let out: Vec<StateEntry> = []
+    for i in 0..rs.len() {
+        let k = match rs.cell(i, 0) {
+            .Some { value: v } => v.as_str() ?? "",
+            .None => "",
+        }
+        let val = match rs.cell(i, 1) {
+            .Some { value: v } => v.as_str() ?? "",
+            .None => "",
+        }
+        let ts = match rs.cell(i, 2) {
+            .Some { value: v } => v.as_i64() ?? 0i64,
+            .None => 0i64,
+        }
+        if !k.is_empty() {
+            out.push(StateEntry { key: k.clone(), value: val.clone(), updated_at: ts })
+        }
+    }
+    out
+}
+
+pub fn count_entries(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.returning("SELECT COUNT(*) FROM kv")?
+    if rs.len() == 0 { return 0 }
+    let c = match rs.cell(0, 0) {
+        .Some { value: v } => v.as_i64() ?? 0i64,
+        .None => 0i64,
+    }
+    if c > 0 { c.to_u64() } else { 0 }
+}
+
+pub fn upsert_entries(mut db: bsqlite.Database, entries: [PutEntry], now_ms: i64) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let saved: u64 = 0
+    for e in entries {
+        if !is_allowed_key(e.key) { continue }
+        let params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.text(e.key),
+            bsqlite.OwnedVal.text(e.value),
+            bsqlite.OwnedVal.Int(now_ms),
+        ]
+        let _ = db.exec_params(
+            "INSERT INTO kv (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params,
+        )?
+        saved += 1
+    }
+    saved
+}
+
+pub struct ParsedHttp {
+    pub method: str
+    pub path: str
+    pub body: str
+    pub origin: str
+}
+
+fn ascii_lower(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        buf.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+    }
+    buf.into_str_lossy()
+}
+
+fn header_value(head: str, name_lower: str) -> str {
+    for raw_line in head.lines() {
+        let line = raw_line.trim()
+        let colon: Option<u64> = try {
+            Option.Some { value: line.find(":")? }
+        } catch {
+            NotFound { .. } => Option.None,
+        }
+        match colon {
+            .Some { value: idx } => {
+                let k = ascii_lower(line[0..idx].trim())
+                if k == name_lower {
+                    return line[(idx + 1)..line.len()].trim().clone()
+                }
+            }
+            .None => (),
+        }
+    }
+    ""
+}
+
+fn content_length_of(head: str) -> u64 {
+    let v = header_value(head, "content-length")
+    if v.is_empty() { return 0 }
+    std.num.parse_u64(v) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+pub fn parse_http_request(raw: str) -> ParsedHttp {
+    let split: Option<u64> = try {
+        Option.Some { value: raw.find("\r\n\r\n")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    let sep_pos: u64 = 0
+    let sep_len: u64 = 0
+    match split {
+        .Some { value: p } => { sep_pos = p; sep_len = 4 }
+        .None => {
+            let alt: Option<u64> = try {
+                Option.Some { value: raw.find("\n\n")? }
+            } catch {
+                NotFound { .. } => Option.None,
+            }
+            match alt {
+                .Some { value: p } => { sep_pos = p; sep_len = 2 }
+                .None => { sep_pos = raw.len(); sep_len = 0 }
+            }
+        }
+    }
+    let head = raw[0..sep_pos].clone()
+    let body = if sep_len > 0 && sep_pos + sep_len <= raw.len() {
+        raw[(sep_pos + sep_len)..raw.len()].clone()
+    } else {
+        ""
+    }
+    let first_line = ""
+    for line in head.lines() {
+        first_line = line.trim().clone()
+        break
+    }
+    let parts = first_line.split(" ")
+    let method = if parts.len() > 0 { parts[0].trim().clone() } else { "" }
+    let target = if parts.len() > 1 { parts[1].trim().clone() } else { "" }
+    let q_pos: Option<u64> = try {
+        Option.Some { value: target.find("?")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    let path = match q_pos {
+        .Some { value: idx } => target[0..idx].clone(),
+        .None => target,
+    }
+    ParsedHttp {
+        method: method,
+        path: path,
+        body: body,
+        origin: header_value(head, "origin"),
+    }
+}
+
+fn allowed_origin(origin: str) -> str {
+    if origin == "http://localhost:5173" ||
+       origin == "http://127.0.0.1:5173" ||
+       origin == "http://localhost:4173" ||
+       origin == "http://127.0.0.1:4173" {
+        return origin.clone()
+    }
+    ""
+}
+
+fn json_http_response(status: u16, json_body: str, origin: str) -> http.Response {
+    let base = http.Response.text(status, json_body.clone())
+        .with_content_type("application/json; charset=utf-8")
+        .with_header("Cache-Control", "no-store")
+    let cors = allowed_origin(origin)
+    if !cors.is_empty() {
+        base.with_header("Access-Control-Allow-Origin", cors)
+            .with_header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+            .with_header("Access-Control-Allow-Headers", "Content-Type")
+    } else {
+        base
+    }
+}
+
+fn handle_request(mut db: bsqlite.Database, req: ParsedHttp, now_ms: i64) -> http.Response needs { std.sys.Fs } {
+    if req.method == "OPTIONS" {
+        let base = http.Response.no_content()
+        let cors = allowed_origin(req.origin)
+        if !cors.is_empty() {
+            return base
+                .with_header("Access-Control-Allow-Origin", cors)
+                .with_header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+                .with_header("Access-Control-Allow-Headers", "Content-Type")
+        }
+        return base
+    }
+    if req.method == "GET" && req.path == "/api/health" {
+        let cnt = count_entries(mut db) catch {
+            _ => {
+                return json_http_response(500u16, std.json.encode(ErrReply { ok: false, error: "sqlite read failed" }), req.origin)
+            }
+        }
+        return json_http_response(
+            200u16,
+            std.json.encode(HealthReply { ok: true, db: "bsqlite", engine: "blood-0.0.25", keys: cnt }),
+            req.origin,
+        )
+    }
+    if req.method == "GET" && req.path == "/api/state" {
+        let entries = read_all_entries(mut db) catch {
+            _ => {
+                return json_http_response(500u16, std.json.encode(ErrReply { ok: false, error: "sqlite query failed" }), req.origin)
+            }
+        }
+        return json_http_response(
+            200u16,
+            std.json.encode(StateReply { ok: true, entries: entries }),
+            req.origin,
+        )
+    }
+    if req.method == "PUT" && req.path == "/api/state" {
+        let decoded: Option<PutStateReq> = try {
+            Option.Some { value: std.json.decode<PutStateReq>(req.body)? }
+        } catch {
+            std.json.Bad { .. } => Option.None,
+        }
+        match decoded {
+            .Some { value: payload } => {
+                let saved = upsert_entries(mut db, payload.entries, now_ms) catch {
+                    _ => {
+                        return json_http_response(500u16, std.json.encode(ErrReply { ok: false, error: "sqlite write failed" }), req.origin)
+                    }
+                }
+                return json_http_response(
+                    200u16,
+                    std.json.encode(PutReply { ok: true, saved: saved }),
+                    req.origin,
+                )
+            }
+            .None => {
+                return json_http_response(400u16, std.json.encode(ErrReply { ok: false, error: "invalid JSON body" }), req.origin)
+            }
+        }
+    }
+    json_http_response(404u16, std.json.encode(ErrReply { ok: false, error: "not found" }), req.origin)
+}
+
+fn read_full_request(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let header_end: u64 = 0
+    let target_len: u64 = 0
+    let got_header = false
+    while buf.len() < MAX_REQUEST_BYTES {
+        let n = std.sys.Net.recv_upto(fd, mut buf, 65536) catch {
+            std.sys.IoError { .. } => break,
+        }
+        if n == 0 { break }
+        if !got_header {
+            let so_far = buf.to_str() catch {
+                std.Malformed { .. } => "",
+            }
+            let hpos: Option<u64> = try {
+                Option.Some { value: so_far.find("\r\n\r\n")? }
+            } catch {
+                NotFound { .. } => Option.None,
+            }
+            match hpos {
+                .Some { value: p } => {
+                    got_header = true
+                    header_end = p + 4
+                    let cl = content_length_of(so_far[0..p])
+                    target_len = header_end + cl
+                }
+                .None => (),
+            }
+        }
+        if got_header && buf.len() >= target_len { break }
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => "",
+    }
+}
+
+fn serve_connection(mut db: bsqlite.Database, move client: std.os.Fd) needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let raw = read_full_request(client)
+    if !raw.is_empty() {
+        let req = parse_http_request(raw)
+        let now_ms = std.sys.Clock.wall().ns / 1_000_000
+        let resp = handle_request(mut db, req, now_ms)
+        let tx = std.bytes.Bytes.with_capacity(1024)
+        let empty_date: [u8; 0] = []
+        http.write_response(mut tx, move resp, empty_date, true, http.BodyMode.Full)
+        let _ = std.sys.Net.send(client, tx.view_of()) catch {
+            std.sys.IoError { .. } => (),
+        }
+    }
+    let _ = std.sys.Net.close(move client) catch {
+        std.sys.IoError { .. } => (),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    provide { std.sys.Host } {
+        let port = match std.sys.Env.var("JANULUS_PORT") {
+            .Some { value: p } => std.num.parse_u64(p) catch {
+                std.Malformed { .. } => DEFAULT_PORT.to_u64(),
+                std.Overflow { .. } => DEFAULT_PORT.to_u64(),
+            },
+            .None => DEFAULT_PORT.to_u64(),
+        }
+        let db_path = match std.sys.Env.var("JANULUS_DB_PATH") {
+            .Some { value: p } => p,
+            .None => "../data/janulus.sqlite",
+        }
+        let _ = std.sys.Fs.make_dir_all("../data") catch {
+            std.sys.IoError { .. } => (),
+        }
+        let db = bsqlite.Database.open_rw(db_path) catch {
+            _ => {
+                std.sys.Stdio.eprintln("janulus_server: failed to open bsqlite db")
+                return 1u8
+            }
+        }
+        init_schema(mut db) catch {
+            _ => {
+                std.sys.Stdio.eprintln("janulus_server: failed to initialize schema")
+                db.close()
+                return 1u8
+            }
+        }
+        let listener = http.listen_on(LOOPBACK_IP, port.to_u16()) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("janulus_server: failed to bind 127.0.0.1:$port")
+                db.close()
+                return 1u8
+            }
+        }
+        let _ = std.sys.Stdio.write_out("janulus_server (blood 0.0.25 + http + bsqlite) listening on http://127.0.0.1:$port ($db_path)\n") catch {
+            std.sys.IoError { .. } => (),
+        }
+        while true {
+            let client = std.sys.Net.accept(listener) catch {
+                std.sys.IoError { .. } => continue,
+            }
+            serve_connection(mut db, move client)
+        }
+        let _ = std.sys.Net.close(move listener) catch {
+            std.sys.IoError { .. } => (),
+        }
+        db.close()
+        0u8
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+test "is_allowed_key enforces strict janulus allowlist" {
+    assert is_allowed_key("janulus.srs.v1")
+    assert is_allowed_key("janulus.strands.v1")
+    assert is_allowed_key("janulus.last_backup_at.v1")
+    assert !is_allowed_key("evil.key")
+    assert !is_allowed_key("")
+}
+
+test "parse_http_request extracts method, path, origin, and body" {
+    let raw = "PUT /api/state?v=1 HTTP/1.1\r\nHost: 127.0.0.1:3001\r\nOrigin: http://localhost:5173\r\nContent-Length: 14\r\n\r\n{\"entries\":[]}"
+    let req = parse_http_request(raw)
+    assert req.method == "PUT"
+    assert req.path == "/api/state"
+    assert req.origin == "http://localhost:5173"
+    assert req.body == "{\"entries\":[]}"
+}

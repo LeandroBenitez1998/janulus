@@ -10,6 +10,9 @@
     "preview": "vite preview",
     "engine:test": "cd engine && blood test",
     "engine:build": "bash scripts/build-engine.sh",
+    "server:test": "cd server && blood test",
+    "server:build": "mkdir -p data && cd server && blood build janulus_server.main -o ../data/janulus-server --release",
+    "server:start": "./data/janulus-server",
     "content:build": "bash scripts/content/build_all.sh",
     "content:check": "/opt/homebrew/opt/python@3.11/bin/python3.11 scripts/content/validate_data.py"
   },

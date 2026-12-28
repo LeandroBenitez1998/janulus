@@ -22,6 +22,44 @@ export const BACKUP_KEYS = [
   'janulus.rate.v1',
 ]
 
+export const LAST_BACKUP_KEY = 'janulus.last_backup_at.v1'
+export const BACKUP_STALE_DAYS = 7
+
+export function getLastBackupAt(storage = localStorage) {
+  try {
+    const raw = storage.getItem(LAST_BACKUP_KEY)
+    const num = Number(raw)
+    return Number.isFinite(num) && num > 0 ? num : 0
+  } catch {
+    return 0
+  }
+}
+
+export function recordBackupAt(ts = Date.now(), storage = localStorage) {
+  try {
+    storage.setItem(LAST_BACKUP_KEY, String(ts))
+  } catch {
+    /* ignore */
+  }
+  return ts
+}
+
+export function getBackupStatus(storage = localStorage, now = Date.now()) {
+  const lastBackupAt = getLastBackupAt(storage)
+  if (!lastBackupAt) {
+    return { lastBackupAt: 0, daysSince: null, isStale: true, label: 'Sin respaldo aún' }
+  }
+  const daysSince = Math.max(0, Math.floor((now - lastBackupAt) / (24 * 60 * 60 * 1000)))
+  const isStale = daysSince >= BACKUP_STALE_DAYS
+  const label =
+    daysSince === 0
+      ? 'Respaldado hoy'
+      : isStale
+        ? `Hace ${daysSince} días · conviene respaldar`
+        : `Hace ${daysSince} día${daysSince === 1 ? '' : 's'}`
+  return { lastBackupAt, daysSince, isStale, label }
+}
+
 export function buildBackupPayload(storage = localStorage) {
   const data = {}
   for (const key of BACKUP_KEYS) {

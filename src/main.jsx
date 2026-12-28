@@ -2,12 +2,14 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
+import { installAutoDbSync, syncWithLocalDb } from './dbSync.js'
 import { initEngine } from './engine.js'
 
 const root = createRoot(document.getElementById('root'))
 
-initEngine()
+Promise.all([initEngine(), syncWithLocalDb()])
   .then(() => {
+    installAutoDbSync()
     root.render(
       <StrictMode>
         <App />

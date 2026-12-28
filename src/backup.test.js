@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { buildAnkiTsv, buildBackupPayload, restoreBackupPayload } from './backup.js'
+import {
+  BACKUP_STALE_DAYS,
+  buildAnkiTsv,
+  buildBackupPayload,
+  getBackupStatus,
+  recordBackupAt,
+  restoreBackupPayload,
+} from './backup.js'
 
 function mockStorage(initial = {}) {
   const map = new Map(Object.entries(initial))
@@ -52,5 +59,18 @@ describe('backup & Anki export', () => {
     expect(lines[0].split('\t').length).toBe(3)
     expect(lines[0]).toContain('janulus phrase A1')
     expect(lines[1]).toContain('trabajo remoto\tremote work — I like remote work.\tjanulus vocab B2')
+  })
+
+  test('tracks weekly backup freshness accurately', () => {
+    const DAY = 24 * 60 * 60 * 1000
+    const store = mockStorage()
+    const now = 1_800_000_000_000
+
+    expect(getBackupStatus(store, now)).toMatchObject({ isStale: true, daysSince: null, label: 'Sin respaldo aún' })
+
+    recordBackupAt(now, store)
+    expect(getBackupStatus(store, now)).toMatchObject({ isStale: false, daysSince: 0, label: 'Respaldado hoy' })
+    expect(getBackupStatus(store, now + 3 * DAY)).toMatchObject({ isStale: false, daysSince: 3, label: 'Hace 3 días' })
+    expect(getBackupStatus(store, now + BACKUP_STALE_DAYS * DAY).isStale).toBe(true)
   })
 })

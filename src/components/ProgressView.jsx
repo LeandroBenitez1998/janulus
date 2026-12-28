@@ -1,8 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
-import { buildAnkiTsv, buildBackupPayload, restoreBackupPayload, triggerDownload } from '../backup.js'
+import { flushDbSync, getDbSyncStatus, syncWithLocalDb } from '../dbSync.js'
+import {
+  buildAnkiTsv,
+  buildBackupPayload,
+  getBackupStatus,
+  recordBackupAt,
+  restoreBackupPayload,
+  triggerDownload,
+} from '../backup.js'
 import { ACHIEVEMENTS, getLevelInfo, mergeActivityWithFreezes } from '../gamification.js'
 import { SCIENCE_PILLARS } from '../science.js'
-import { computeFourStrandsFromTime } from '../strands.js'
+import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
 import { formatInterval, getRetentionStats, getSrsSummary, getStatus, phraseKey } from '../srs.js'
 import ContributionSkyline from './ContributionSkyline.jsx'
 import NumberTicker from './NumberTicker.jsx'
@@ -41,14 +49,35 @@ export default function ProgressView({
     () => computeFourStrandsFromTime(strandsState, { scope: strandScope }),
     [strandsState, strandScope],
   )
+  const sessionMode = coachState?.sessionMode || 'deep'
+  const dailyTargets = useMemo(() => getStrandDailyTargets(sessionMode), [sessionMode])
+  const totalDailyTargetMin = dailyTargets.input + dailyTargets.output + dailyTargets.focus + dailyTargets.fluency
   const lvl = getLevelInfo(game?.xp || 0)
   const unlockedSet = new Set(game?.unlockedAchievements || [])
   const fileRef = useRef(null)
+  const [backupStatus, setBackupStatus] = useState(() => getBackupStatus())
+  const [dbStatus, setDbStatus] = useState(() => getDbSyncStatus())
+  const [syncMsg, setSyncMsg] = useState('')
+
+  const handleSyncDb = async () => {
+    setSyncMsg('Sincronizando…')
+    const res = await flushDbSync()
+    setDbStatus(getDbSyncStatus())
+    if (res.ok) {
+      setSyncMsg(`Guardado en SQLite (${res.saved} claves).`)
+    } else {
+      await syncWithLocalDb()
+      setDbStatus(getDbSyncStatus())
+      setSyncMsg('Server Blood offline. Levantalo con: bun run server:start')
+    }
+  }
 
   const handleExportBackup = () => {
     const payload = buildBackupPayload()
     const stamp = new Date().toISOString().slice(0, 10)
     triggerDownload(JSON.stringify(payload, null, 2), `janulus-backup-${stamp}.json`, 'application/json')
+    recordBackupAt()
+    setBackupStatus(getBackupStatus())
   }
 
   const handleExportAnki = () => {
@@ -65,6 +94,7 @@ export default function ProgressView({
     try {
       const text = await file.text()
       const count = restoreBackupPayload(text)
+      recordBackupAt()
       window.alert(`Backup restaurado (${count} secciones). La página se va a recargar.`)
       window.location.reload()
     } catch (err) {
@@ -152,23 +182,41 @@ export default function ProgressView({
                   Total
                 </button>
               </div>
-              <span className="badge">{strands.formattedTotal}</span>
+              <span className="badge">
+                {strandScope === 'today'
+                  ? `${strands.formattedTotal} / ${totalDailyTargetMin} min`
+                  : strands.formattedTotal}
+              </span>
             </div>
           </div>
           <div className="strand-list">
-            {strands.strands.map((s) => (
-              <div className="strand-row" key={s.id}>
-                <div className="strand-head">
-                  <strong>{s.label}</strong>
-                  <span className="mono small">{s.formattedTime} · {s.pct}%</span>
+            {strands.strands.map((s) => {
+              const targetMin = dailyTargets[s.id]
+              const goalPct = Math.min(100, Math.round((s.minutes / Math.max(1, targetMin)) * 100))
+              const hitGoal = strandScope === 'today' && s.minutes >= targetMin
+              return (
+                <div className="strand-row" key={s.id}>
+                  <div className="strand-head">
+                    <strong>{s.label}</strong>
+                    <span className="mono small">
+                      {strandScope === 'today'
+                        ? `${s.formattedTime} / ${targetMin} min${hitGoal ? ' ✓' : ` (${goalPct}%)`}`
+                        : `${s.formattedTime} · ${s.pct}%`}
+                    </span>
+                  </div>
+                  <div className="progress-track strand-track">
+                    <div
+                      className={`progress-fill quest-fill-${s.accent === 'violet' ? 'amber' : s.accent}`}
+                      style={{ width: `${strandScope === 'today' ? goalPct : Math.min(100, s.pct)}%` }}
+                    />
+                    {strandScope === 'all' && (
+                      <span className="strand-target" title="Objetivo 25%" aria-hidden="true" />
+                    )}
+                  </div>
+                  <span className="muted small">{s.detail}</span>
                 </div>
-                <div className="progress-track strand-track">
-                  <div className={`progress-fill quest-fill-${s.accent === 'violet' ? 'amber' : s.accent}`} style={{ width: `${Math.min(100, s.pct)}%` }} />
-                  <span className="strand-target" title="Objetivo 25%" aria-hidden="true" />
-                </div>
-                <span className="muted small">{s.detail}</span>
-              </div>
-            ))}
+              )
+            })}
           </div>
           {strands.totalSeconds === 0 ? (
             <div className="science-tip-box">
@@ -331,11 +379,16 @@ export default function ProgressView({
               Blindá tu progreso local (SRS, racha, XP, misiones, borradores del workbook) o llevá tus tarjetas a Anki.
             </p>
           </div>
-          <span className="badge">100% local</span>
+          <span className={`badge ${backupStatus.isStale ? 'accent-gold' : 'accent-green'}`}>
+            {backupStatus.label}
+          </span>
         </div>
         <div className="actions-row">
           <button type="button" className="btn btn-primary btn-small" onClick={handleExportBackup}>
             Descargar backup (.json)
+          </button>
+          <button type="button" className="btn btn-ghost btn-small" onClick={handleSyncDb}>
+            {dbStatus.connected ? 'Sincronizar SQLite' : 'Probar SQLite local'}
           </button>
           <button type="button" className="btn btn-ghost btn-small" onClick={() => fileRef.current?.click()}>
             Restaurar backup
@@ -356,6 +409,12 @@ export default function ProgressView({
             onChange={handleImportBackup}
           />
         </div>
+        <p className="muted small" style={{ marginTop: 8 }}>
+          {syncMsg ||
+            (dbStatus.connected
+              ? 'Base local Blood + bsqlite conectada (data/janulus.sqlite).'
+              : 'Base local opcional offline — tus datos siguen seguros en este navegador.')}
+        </p>
       </div>
 
       <div className="danger-zone">
