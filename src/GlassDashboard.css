@@ -1,0 +1,407 @@
+/* Warm Editorial Glass Dashboard — scoped to /hoy (.today) and /progreso (.progress-view) */
+
+:root {
+  --glass-blur: 18px;
+  --glass-opacity: 0.68;
+  --glass-sat: 1.28;
+  --glass-edge: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(26, 22, 19, 0.1);
+}
+
+.today,
+.progress-view {
+  position: relative;
+}
+
+/* Soft ambient glow strictly behind glass dashboards so backdrop-filter reads cleanly */
+.today::before,
+.progress-view::before {
+  content: '';
+  position: absolute;
+  inset: -18px -24px -10px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 32px;
+  background:
+    radial-gradient(520px 260px at 12% 10%, rgba(184, 61, 34, 0.13), transparent 70%),
+    radial-gradient(480px 260px at 88% 8%, rgba(28, 107, 75, 0.13), transparent 70%),
+    radial-gradient(460px 280px at 56% 52%, rgba(20, 91, 122, 0.1), transparent 72%);
+  filter: blur(8px);
+}
+
+.glass-surface {
+  background: rgba(252, 249, 244, var(--glass-opacity)) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border: 1px solid var(--glass-border) !important;
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.35),
+    0 12px 32px -18px rgba(26, 22, 19, 0.22),
+    0 2px 8px -2px rgba(26, 22, 19, 0.06);
+  transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 220ms ease, border-color 220ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .glass-surface:hover {
+    border-color: rgba(26, 22, 19, 0.16) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 18px 38px -20px rgba(26, 22, 19, 0.26),
+      0 4px 12px -4px rgba(26, 22, 19, 0.08);
+  }
+}
+
+.glass-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 253, 249, calc(var(--glass-opacity) + 0.08)) 0%,
+    rgba(248, 242, 233, var(--glass-opacity)) 100%
+  ) !important;
+}
+
+/* .coach-hero uses light frosted editorial glass matching /progreso */
+.coach-hero.glass-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 253, 249, calc(var(--glass-opacity) + 0.1)) 0%,
+    rgba(248, 242, 233, var(--glass-opacity)) 100%
+  ) !important;
+  border-color: var(--glass-border) !important;
+  color: var(--foreground) !important;
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.4),
+    0 16px 38px -20px rgba(26, 22, 19, 0.2),
+    0 2px 8px -2px rgba(26, 22, 19, 0.05) !important;
+}
+
+.coach-hero.glass-hero h2,
+.coach-hero.glass-hero .coach-briefing,
+.coach-hero.glass-hero .daily-ring-val,
+.coach-hero.glass-hero .week-lbl-today {
+  color: var(--foreground);
+}
+
+.coach-hero.glass-hero .coach-eyebrow,
+.coach-hero.glass-hero .muted,
+.coach-hero.glass-hero .daily-ring-lbl,
+.coach-hero.glass-hero .week-lbl {
+  color: var(--muted-foreground);
+}
+
+.coach-hero.glass-hero .eyebrow-dot {
+  background: var(--emerald);
+  box-shadow: 0 0 0 3px rgba(28, 107, 75, 0.16);
+}
+
+.coach-hero.glass-hero .streak-pill {
+  background: rgba(179, 115, 20, 0.12);
+  border-color: rgba(179, 115, 20, 0.34);
+  color: #8a5608;
+}
+
+.coach-hero.glass-hero .level-pills {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(26, 22, 19, 0.12);
+}
+
+.coach-hero.glass-hero .pill {
+  color: var(--muted-foreground);
+}
+
+.coach-hero.glass-hero .pill:hover {
+  color: var(--foreground);
+}
+
+.coach-hero.glass-hero .pill-active,
+.coach-hero.glass-hero .pill-active:hover {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.coach-hero.glass-hero .btn-ghost {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(26, 22, 19, 0.14);
+  color: var(--foreground);
+}
+
+.coach-hero.glass-hero .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(26, 22, 19, 0.24);
+}
+
+.coach-hero.glass-hero .daily-ring {
+  background: conic-gradient(var(--emerald) var(--pct), rgba(26, 22, 19, 0.1) 0);
+  box-shadow: 0 0 0 1px rgba(26, 22, 19, 0.06);
+}
+
+.coach-hero.glass-hero .daily-ring::before {
+  background: rgba(252, 249, 244, 0.94);
+}
+
+.coach-hero.glass-hero .heat-box {
+  background: rgba(26, 22, 19, 0.06);
+  border-color: rgba(26, 22, 19, 0.12);
+}
+
+.coach-hero.glass-hero .heat-today {
+  box-shadow: 0 0 0 1.5px var(--foreground);
+}
+
+.coach-hero.glass-hero .heat-1 {
+  background: rgba(28, 107, 75, 0.22);
+  border-color: rgba(28, 107, 75, 0.35);
+}
+
+.coach-hero.glass-hero .heat-2 {
+  background: rgba(28, 107, 75, 0.42);
+  border-color: rgba(28, 107, 75, 0.56);
+}
+
+.coach-hero.glass-hero .heat-3 {
+  background: rgba(28, 107, 75, 0.68);
+  border-color: rgba(28, 107, 75, 0.78);
+}
+
+.coach-hero.glass-hero .heat-4 {
+  background: var(--emerald);
+  border-color: var(--emerald);
+}
+
+.glass-reveal {
+  animation: glassReveal 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.glass-reveal-d1 { animation-delay: 50ms; }
+.glass-reveal-d2 { animation-delay: 100ms; }
+.glass-reveal-d3 { animation-delay: 150ms; }
+
+@keyframes glassReveal {
+  from {
+    opacity: 0.45;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-reveal {
+    animation: none;
+  }
+}
+
+/* Mini 4-strand glass goal strip on /hoy */
+.today-goals-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.today-goal-tile {
+  padding: 12px 14px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.today-goal-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.today-goal-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.today-goal-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.today-goal-done {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.today-goal-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(26, 22, 19, 0.08);
+  overflow: hidden;
+}
+
+.today-goal-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.today-goal-fill.accent-green { background: var(--emerald); }
+.today-goal-fill.accent-violet { background: var(--seg-s); }
+.today-goal-fill.accent-amber { background: var(--amber); }
+.today-goal-fill.accent-sky { background: var(--sky); }
+
+/* Flow chart card (Input vs Output+Fluidez) */
+.flow-card {
+  padding: 20px 22px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.flow-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.flow-kpis {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.flow-kpi {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.flow-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.flow-dot-in { background: var(--emerald); }
+.flow-dot-out { background: var(--seg-s); }
+
+.flow-svg-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.flow-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.flow-grid-line {
+  stroke: rgba(26, 22, 19, 0.08);
+  stroke-dasharray: 3 4;
+}
+
+.flow-axis-text {
+  fill: var(--subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.flow-line {
+  fill: none;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flow-line-in { stroke: var(--emerald); }
+.flow-line-out { stroke: var(--seg-s); }
+
+.flow-point {
+  cursor: pointer;
+  transition: r 140ms ease;
+}
+
+.flow-empty {
+  padding: 24px 16px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed rgba(26, 22, 19, 0.16);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.flow-tooltip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(26, 22, 19, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact glass material adjuster inside /progreso hero */
+.glass-ctl-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.glass-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 240px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(252, 249, 244, 0.94);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  border: 1px solid rgba(26, 22, 19, 0.14);
+  box-shadow: 0 20px 44px -18px rgba(26, 22, 19, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.glass-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.glass-slider-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--foreground);
+}
+
+@media (max-width: 820px) {
+  .today-goals-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .today-goals-strip {
+    grid-template-columns: 1fr;
+  }
+  .flow-card {
+    padding: 16px;
+  }
+}

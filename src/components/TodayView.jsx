@@ -4,6 +4,7 @@ import { loadErrorLog } from '../ollama.js'
 import { computeTopicMastery } from '../science.js'
 import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
 import { formatInterval } from '../srs.js'
+import '../GlassDashboard.css'
 import DailyQuestsCard from './DailyQuestsCard.jsx'
 import NumberTicker from './NumberTicker.jsx'
 import SpotlightCard from './SpotlightCard.jsx'
@@ -111,7 +112,7 @@ export default function TodayView({
 
   return (
     <section className="today">
-      <div className="coach-hero card beam-card">
+      <div className="coach-hero card beam-card glass-surface glass-hero glass-reveal">
         <span className="border-beam" aria-hidden="true" />
         <div className="coach-hero-left">
           <div className="coach-eyebrow">
@@ -198,6 +199,33 @@ export default function TodayView({
         </div>
       </div>
 
+      <div className="today-goals-strip glass-reveal glass-reveal-d1" aria-label="Metas diarias por vía">
+        {strands.strands.map((s) => {
+          const targetMin = strandTargets[s.id]
+          const goalPct = Math.min(100, Math.round((s.minutes / Math.max(1, targetMin)) * 100))
+          const done = s.minutes >= targetMin
+          return (
+            <button
+              key={s.id}
+              type="button"
+              className="card glass-surface today-goal-tile"
+              style={{ textAlign: 'left', cursor: 'pointer' }}
+              onClick={() => onNavigate?.(s.tab)}
+            >
+              <div className="today-goal-top">
+                <span className="today-goal-name">{s.label.split(' ')[0]}</span>
+                <span className={`today-goal-val ${done ? 'today-goal-done' : ''}`}>
+                  {s.formattedTime} / {targetMin}m{done ? ' ✓' : ''}
+                </span>
+              </div>
+              <div className="today-goal-track">
+                <div className={`today-goal-fill accent-${s.accent}`} style={{ width: `${goalPct}%` }} />
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
       <div className="coach-section-head">
         <div className="coach-head-left">
           <h3>Sesión guiada</h3>
@@ -232,7 +260,7 @@ export default function TodayView({
               as="article"
               key={block.id}
               spotlightColor={spotMap[block.accent] || spotMap.sky}
-              className={`card plan-card plan-accent-${block.accent} ${block.done ? 'plan-done' : ''}`}
+              className={`card glass-surface plan-card plan-accent-${block.accent} ${block.done ? 'plan-done' : ''}`}
             >
               <div className="plan-card-top">
                 <div className="plan-step-row">
