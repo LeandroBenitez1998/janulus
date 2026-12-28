@@ -211,7 +211,7 @@ function CubeIcon() {
 
 export default function ContributionSkyline({
   data = [],
-  defaultView = '3d',
+  defaultView = '2d',
   unit = 'acción',
   unitPlural = 'acciones',
   locale = 'es-AR',

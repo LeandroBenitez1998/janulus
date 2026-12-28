@@ -4152,6 +4152,31 @@ button.hud-pill:active {
 }
 
 /* Achievements gallery */
+.ach-filters {
+  margin-bottom: 12px;
+}
+
+.ach-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ach-cat-tag {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--subtle);
+  flex-shrink: 0;
+}
+
+.ach-seal-sm {
+  font-size: 12px;
+  letter-spacing: -0.02em;
+}
+
 .achievements-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4213,6 +4238,7 @@ button.hud-pill:active {
 }
 
 .ach-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;

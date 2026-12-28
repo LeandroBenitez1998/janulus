@@ -77,8 +77,13 @@ pub struct GameCalcReq {
     pub counts: QuestCounts
     pub freezes: u64
     pub best_combo: u64
+    pub practice_total: u64
+    pub listening_total: u64
     pub perfect_dictations: u64
+    pub workbook_total: u64
+    pub vocab_total: u64
     pub speaking_total: u64
+    pub exams_total: u64
     pub chests_total: u64
     pub unlocked: Vec<str>
     pub all_blocks_done: bool
@@ -231,11 +236,23 @@ pub fn get_daily_quests(day: str, counts: QuestCounts, claimed: [str], chest_cla
     }
 }
 
+fn unlock_if(mut unlocked: Vec<str>, mut newly: Vec<str>, cond: bool, id: str) {
+    if cond && !contains_str(unlocked, id) {
+        unlocked.push(id.clone())
+        newly.push(id.clone())
+    }
+}
+
 fn eval_achievements(
     next_xp: u64,
     best_combo: u64,
+    practice_total: u64,
+    listening_total: u64,
     perfect_dictations: u64,
+    workbook_total: u64,
+    vocab_total: u64,
     speaking_total: u64,
+    exams_total: u64,
     chests_total: u64,
     daily_goal_hit: bool,
     all_blocks_done: bool,
@@ -247,18 +264,42 @@ fn eval_achievements(
         unlocked.push(item.clone())
     }
     let newly: Vec<str> = []
-    if next_xp > 0 && !contains_str(unlocked, "first_xp") { unlocked.push("first_xp"); newly.push("first_xp") }
-    if best_combo >= 5 && !contains_str(unlocked, "combo_5") { unlocked.push("combo_5"); newly.push("combo_5") }
-    if best_combo >= 10 && !contains_str(unlocked, "combo_10") { unlocked.push("combo_10"); newly.push("combo_10") }
-    if perfect_dictations >= 1 && !contains_str(unlocked, "perfect_ear") { unlocked.push("perfect_ear"); newly.push("perfect_ear") }
-    if speaking_total >= 1 && !contains_str(unlocked, "voice_on") { unlocked.push("voice_on"); newly.push("voice_on") }
-    if daily_goal_hit && !contains_str(unlocked, "daily_goal") { unlocked.push("daily_goal"); newly.push("daily_goal") }
-    if chests_total >= 1 && !contains_str(unlocked, "chest_1") { unlocked.push("chest_1"); newly.push("chest_1") }
-    if all_blocks_done && !contains_str(unlocked, "all_blocks") { unlocked.push("all_blocks"); newly.push("all_blocks") }
-    if streak >= 3 && !contains_str(unlocked, "streak_3") { unlocked.push("streak_3"); newly.push("streak_3") }
-    if streak >= 7 && !contains_str(unlocked, "streak_7") { unlocked.push("streak_7"); newly.push("streak_7") }
-    if next_xp >= 500 && !contains_str(unlocked, "xp_500") { unlocked.push("xp_500"); newly.push("xp_500") }
-    if next_xp >= 1000 && !contains_str(unlocked, "xp_1000") { unlocked.push("xp_1000"); newly.push("xp_1000") }
+    // Constancia y ritmo
+    unlock_if(mut unlocked, mut newly, daily_goal_hit, "daily_goal")
+    unlock_if(mut unlocked, mut newly, all_blocks_done, "all_blocks")
+    unlock_if(mut unlocked, mut newly, streak >= 3, "streak_3")
+    unlock_if(mut unlocked, mut newly, streak >= 7, "streak_7")
+    unlock_if(mut unlocked, mut newly, streak >= 30, "streak_30")
+    // Práctica y fluidez
+    unlock_if(mut unlocked, mut newly, practice_total >= 10, "practice_10")
+    unlock_if(mut unlocked, mut newly, practice_total >= 50, "practice_50")
+    unlock_if(mut unlocked, mut newly, practice_total >= 200, "practice_200")
+    unlock_if(mut unlocked, mut newly, best_combo >= 5, "combo_5")
+    unlock_if(mut unlocked, mut newly, best_combo >= 10, "combo_10")
+    // Oído y precisión
+    unlock_if(mut unlocked, mut newly, listening_total >= 5, "listen_5")
+    unlock_if(mut unlocked, mut newly, listening_total >= 25, "listen_25")
+    unlock_if(mut unlocked, mut newly, perfect_dictations >= 1, "perfect_ear")
+    unlock_if(mut unlocked, mut newly, perfect_dictations >= 5, "perfect_ear_5")
+    unlock_if(mut unlocked, mut newly, perfect_dictations >= 15, "perfect_ear_15")
+    // Habla y voz
+    unlock_if(mut unlocked, mut newly, speaking_total >= 1, "voice_on")
+    unlock_if(mut unlocked, mut newly, speaking_total >= 5, "speaking_5")
+    unlock_if(mut unlocked, mut newly, speaking_total >= 20, "speaking_20")
+    unlock_if(mut unlocked, mut newly, speaking_total >= 50, "speaking_50")
+    unlock_if(mut unlocked, mut newly, best_combo >= 20, "combo_20")
+    // Estudio y exámenes
+    unlock_if(mut unlocked, mut newly, workbook_total >= 10, "wb_10")
+    unlock_if(mut unlocked, mut newly, workbook_total >= 50, "wb_50")
+    unlock_if(mut unlocked, mut newly, vocab_total >= 10, "vocab_10")
+    unlock_if(mut unlocked, mut newly, exams_total >= 1, "exam_1")
+    unlock_if(mut unlocked, mut newly, exams_total >= 5, "exam_5")
+    // Experiencia y cofres
+    unlock_if(mut unlocked, mut newly, next_xp > 0, "first_xp")
+    unlock_if(mut unlocked, mut newly, chests_total >= 1, "chest_1")
+    unlock_if(mut unlocked, mut newly, next_xp >= 500, "xp_500")
+    unlock_if(mut unlocked, mut newly, next_xp >= 1000, "xp_1000")
+    unlock_if(mut unlocked, mut newly, next_xp >= 2500, "xp_2500")
     (unlocked, newly)
 }
 
@@ -329,8 +370,13 @@ pub fn eval_game_event(req: GameCalcReq) -> GameEventOut {
     let pair = eval_achievements(
         next_xp,
         best_combo,
+        req.practice_total,
+        req.listening_total,
         req.perfect_dictations,
+        req.workbook_total,
+        req.vocab_total,
         req.speaking_total,
+        req.exams_total,
         req.chests_total,
         daily_goal_hit || next_daily_xp >= goal,
         req.all_blocks_done,
@@ -448,7 +494,8 @@ test "gamification blocks duplicate block reward and detects daily goal" {
         success: true, event_xp: -1, block_id: "srs", claimed_blocks: ["srs"], claimed_quests: [],
         chest_claimed: false, daily_xp: 0, daily_goal_xp: 100, goal_celebrated: false,
         counts: QuestCounts { practice: 0, listening: 0, active: 0 }, freezes: 1, best_combo: 0,
-        perfect_dictations: 0, speaking_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
+        practice_total: 0, listening_total: 0, perfect_dictations: 0, workbook_total: 0,
+        vocab_total: 0, speaking_total: 0, exams_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
         streak: 1, day: "2026-12-27", quest_id: "", activity: [], frozen_days: [],
     })
     assert dup.duplicate
@@ -459,7 +506,8 @@ test "gamification blocks duplicate block reward and detects daily goal" {
         success: true, event_xp: -1, block_id: "", claimed_blocks: [], claimed_quests: [],
         chest_claimed: false, daily_xp: 90, daily_goal_xp: 100, goal_celebrated: false,
         counts: QuestCounts { practice: 4, listening: 0, active: 0 }, freezes: 1, best_combo: 4,
-        perfect_dictations: 0, speaking_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
+        practice_total: 0, listening_total: 0, perfect_dictations: 0, workbook_total: 0,
+        vocab_total: 0, speaking_total: 0, exams_total: 0, chests_total: 0, unlocked: [], all_blocks_done: false,
         streak: 3, day: "2026-12-27", quest_id: "", activity: [], frozen_days: [],
     })
     assert hit.combo == 5
@@ -467,4 +515,23 @@ test "gamification blocks duplicate block reward and detects daily goal" {
     assert hit.daily_goal_hit
     assert hit.freeze_earned
     assert hit.leveled_up
+}
+
+test "gamification unlocks editorial achievements across all categories" {
+    let res = eval_game_event(GameCalcReq {
+        op: "event", xp: 2500, level: 10, combo: 19, prev_combo: 19, event_type: "phrase:easy",
+        success: true, event_xp: -1, block_id: "", claimed_blocks: [], claimed_quests: [],
+        chest_claimed: false, daily_xp: 120, daily_goal_xp: 100, goal_celebrated: true,
+        counts: QuestCounts { practice: 10, listening: 5, active: 5 }, freezes: 2, best_combo: 19,
+        practice_total: 200, listening_total: 25, perfect_dictations: 15, workbook_total: 50,
+        vocab_total: 10, speaking_total: 50, exams_total: 5, chests_total: 1, unlocked: [],
+        all_blocks_done: true, streak: 30, day: "2026-12-28", quest_id: "", activity: [], frozen_days: [],
+    })
+    assert res.unlocked_achievements.len() == 30
+    assert contains_str(res.unlocked_achievements, "streak_30")
+    assert contains_str(res.unlocked_achievements, "practice_200")
+    assert contains_str(res.unlocked_achievements, "perfect_ear_15")
+    assert contains_str(res.unlocked_achievements, "speaking_50")
+    assert contains_str(res.unlocked_achievements, "exam_5")
+    assert contains_str(res.unlocked_achievements, "xp_2500")
 }

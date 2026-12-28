@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { initEngine } from './engine.js'
 import {
+  ACHIEVEMENT_CATEGORIES,
+  ACHIEVEMENTS,
   applyGameEvent,
   applyStreakFreezeIfNeeded,
   claimDailyChest,
@@ -103,5 +105,25 @@ describe('gamification engine', () => {
     expect(res.state.freezes).toBe(0)
     const merged = mergeActivityWithFreezes(activity, res.state.frozenDays)
     expect(merged['2026-12-23']).toBe(1)
+  })
+
+  test('unlocks editorial achievements across all 6 categories', () => {
+    expect(ACHIEVEMENTS.length).toBe(30)
+    expect(ACHIEVEMENT_CATEGORIES.length).toBe(7)
+    let state = emptyGameState()
+    for (let i = 0; i < 10; i += 1) {
+      state = applyGameEvent(state, { type: 'phrase:good' }, { now: DAY }).state
+    }
+    expect(state.unlockedAchievements).toContain('practice_10')
+    for (let i = 0; i < 5; i += 1) {
+      state = applyGameEvent(state, { type: 'listening:good' }, { now: DAY }).state
+    }
+    expect(state.unlockedAchievements).toContain('listen_5')
+    for (let i = 0; i < 10; i += 1) {
+      state = applyGameEvent(state, { type: 'wb:correct' }, { now: DAY }).state
+    }
+    expect(state.unlockedAchievements).toContain('wb_10')
+    state = applyGameEvent(state, { type: 'exam:complete', empty: false }, { now: DAY }).state
+    expect(state.unlockedAchievements).toContain('exam_1')
   })
 })

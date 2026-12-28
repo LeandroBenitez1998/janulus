@@ -9,7 +9,7 @@ import {
   restoreBackupPayload,
   triggerDownload,
 } from '../backup.js'
-import { ACHIEVEMENTS, getLevelInfo, mergeActivityWithFreezes } from '../gamification.js'
+import { ACHIEVEMENT_CATEGORIES, ACHIEVEMENTS, getLevelInfo, mergeActivityWithFreezes } from '../gamification.js'
 import { SCIENCE_PILLARS } from '../science.js'
 import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
 import { formatInterval, getRetentionStats, getSrsSummary, getStatus, phraseKey } from '../srs.js'
@@ -45,6 +45,7 @@ export default function ProgressView({
   onResetProgress,
 }) {
   const [strandScope, setStrandScope] = useState('today')
+  const [achCategory, setAchCategory] = useState('all')
   const summary = getSrsSummary(srs)
   const retention = getRetentionStats(srs)
   const strands = useMemo(
@@ -294,25 +295,58 @@ export default function ProgressView({
         </div>
       </div>
 
-      <div className="card panel-card">
+      <div className="card panel-card glass-surface">
         <div className="panel-head">
           <div>
             <h3>Logros editoriales</h3>
-            <p className="muted small">Colección de sellos por constancia, oído y fluidez.</p>
+            <p className="muted small">Colección de sellos reales por constancia, práctica, oído, habla, estudio y experiencia.</p>
           </div>
           <span className="badge">{unlockedSet.size}/{ACHIEVEMENTS.length}</span>
         </div>
+        <div className="filters ach-filters" role="group" aria-label="Categorías de logros">
+          {ACHIEVEMENT_CATEGORIES.map((cat) => {
+            const catItems =
+              cat.id === 'all' ? ACHIEVEMENTS : ACHIEVEMENTS.filter((a) => a.category === cat.id)
+            const catUnlocked = catItems.filter((a) => unlockedSet.has(a.id)).length
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                className={`pill ${achCategory === cat.id ? 'pill-active' : ''}`}
+                aria-pressed={achCategory === cat.id}
+                onClick={() => setAchCategory(cat.id)}
+              >
+                {cat.label} ({catUnlocked}/{catItems.length})
+              </button>
+            )
+          })}
+        </div>
         <div className="achievements-grid">
-          {ACHIEVEMENTS.map((ach) => {
+          {(achCategory === 'all'
+            ? ACHIEVEMENTS
+            : ACHIEVEMENTS.filter((a) => a.category === achCategory)
+          ).map((ach) => {
             const on = unlockedSet.has(ach.id)
+            const catLabel =
+              ACHIEVEMENT_CATEGORIES.find((c) => c.id === ach.category)?.label || ''
             return (
               <div
                 key={ach.id}
                 className={`ach-card ach-${ach.accent} ${on ? 'ach-unlocked' : 'ach-locked'}`}
               >
-                <span className="ach-seal" aria-hidden="true">{ach.icon}</span>
+                <span
+                  className={`ach-seal ${String(ach.icon).length >= 2 ? 'ach-seal-sm' : ''}`}
+                  aria-hidden="true"
+                >
+                  {ach.icon}
+                </span>
                 <div className="ach-body">
-                  <strong>{ach.title}</strong>
+                  <div className="ach-title-row">
+                    <strong>{ach.title}</strong>
+                    {achCategory === 'all' && catLabel && (
+                      <span className="ach-cat-tag">{catLabel}</span>
+                    )}
+                  </div>
                   <span className="muted small">{ach.desc}</span>
                 </div>
               </div>
@@ -321,7 +355,7 @@ export default function ProgressView({
         </div>
       </div>
 
-      <ContributionSkyline data={skylineData} defaultView="3d" />
+      <ContributionSkyline data={skylineData} defaultView="2d" />
 
       <div className="progress-bars">
         {KIND_ROWS.map((row) => {

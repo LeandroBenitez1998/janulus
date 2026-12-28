@@ -40,19 +40,53 @@ export const DAILY_QUEST_DEFS = [
 
 export const DAILY_CHEST_XP = 50
 
+export const ACHIEVEMENT_CATEGORIES = [
+  { id: 'all', label: 'Todas' },
+  { id: 'constancia', label: 'Constancia' },
+  { id: 'practica', label: 'Práctica' },
+  { id: 'oido', label: 'Oído' },
+  { id: 'habla', label: 'Habla' },
+  { id: 'estudio', label: 'Estudio' },
+  { id: 'xp', label: 'Experiencia' },
+]
+
 export const ACHIEVEMENTS = [
-  { id: 'first_xp', title: 'Primera chispa', desc: 'Ganá tu primer XP', icon: '✦', accent: 'amber' },
-  { id: 'combo_5', title: 'En zona', desc: 'Lográ un combo de 5 seguidas', icon: '⚡', accent: 'sky' },
-  { id: 'combo_10', title: 'Imparable', desc: 'Lográ un combo de 10 seguidas', icon: '🔥', accent: 'amber' },
-  { id: 'perfect_ear', title: 'Oído quirúrgico', desc: 'Clavá un dictado al 100%', icon: '◎', accent: 'green' },
-  { id: 'voice_on', title: 'Voz activa', desc: 'Practicá un turno en Habla', icon: '◈', accent: 'violet' },
-  { id: 'daily_goal', title: 'Meta del día', desc: 'Llegá a 100 XP en un día', icon: '★', accent: 'amber' },
-  { id: 'chest_1', title: 'Cazador de cofres', desc: 'Abrí tu primer cofre diario', icon: '◆', accent: 'amber' },
-  { id: 'all_blocks', title: 'Sesión redonda', desc: 'Completá los 4 bloques de Hoy', icon: '✓', accent: 'green' },
-  { id: 'streak_3', title: 'Racha de 3', desc: '3 días seguidos estudiando', icon: '3', accent: 'amber' },
-  { id: 'streak_7', title: 'Semana de fuego', desc: '7 días seguidos estudiando', icon: '7', accent: 'amber' },
-  { id: 'xp_500', title: 'Medio millar', desc: 'Acumulá 500 XP totales', icon: 'V', accent: 'sky' },
-  { id: 'xp_1000', title: 'Mil puntos', desc: 'Acumulá 1.000 XP totales', icon: 'M', accent: 'violet' },
+  // Constancia y ritmo
+  { id: 'daily_goal', category: 'constancia', title: 'Meta del día', desc: 'Llegá a 100 XP en un día', icon: '★', accent: 'amber' },
+  { id: 'all_blocks', category: 'constancia', title: 'Sesión redonda', desc: 'Completá los 4 bloques de Hoy', icon: '✓', accent: 'green' },
+  { id: 'streak_3', category: 'constancia', title: 'Racha de 3', desc: '3 días seguidos estudiando', icon: '3', accent: 'amber' },
+  { id: 'streak_7', category: 'constancia', title: 'Semana de fuego', desc: '7 días seguidos estudiando', icon: '7', accent: 'amber' },
+  { id: 'streak_30', category: 'constancia', title: 'Mes de acero', desc: '30 días seguidos estudiando', icon: '30', accent: 'amber' },
+  // Práctica y fluidez
+  { id: 'practice_10', category: 'practica', title: 'Primer impulso', desc: 'Calificá 10 frases en Práctica', icon: '10', accent: 'sky' },
+  { id: 'practice_50', category: 'practica', title: 'Memoria muscular', desc: 'Calificá 50 frases en Práctica', icon: '50', accent: 'sky' },
+  { id: 'practice_200', category: 'practica', title: 'Doscientas vueltas', desc: 'Calificá 200 frases en Práctica', icon: '2C', accent: 'violet' },
+  { id: 'combo_5', category: 'practica', title: 'En zona', desc: 'Lográ un combo de 5 seguidas', icon: '⚡', accent: 'sky' },
+  { id: 'combo_10', category: 'practica', title: 'Imparable', desc: 'Lográ un combo de 10 seguidas', icon: '🔥', accent: 'amber' },
+  // Oído y precisión
+  { id: 'listen_5', category: 'oido', title: 'Antena activa', desc: 'Completá 5 chequeos de Oído', icon: '♪', accent: 'green' },
+  { id: 'listen_25', category: 'oido', title: 'Oído entrenado', desc: 'Completá 25 chequeos de Oído', icon: '♫', accent: 'green' },
+  { id: 'perfect_ear', category: 'oido', title: 'Oído quirúrgico', desc: 'Clavá un dictado al 100%', icon: '◎', accent: 'green' },
+  { id: 'perfect_ear_5', category: 'oido', title: 'Radar nativo', desc: 'Clavá 5 dictados al 100%', icon: '◉', accent: 'green' },
+  { id: 'perfect_ear_15', category: 'oido', title: 'Oído absoluto', desc: 'Clavá 15 dictados al 100%', icon: '✦', accent: 'sky' },
+  // Habla y voz
+  { id: 'voice_on', category: 'habla', title: 'Voz activa', desc: 'Practicá un turno en Habla', icon: '◈', accent: 'violet' },
+  { id: 'speaking_5', category: 'habla', title: 'Romper el hielo', desc: 'Completá 5 turnos o feedbacks en Habla', icon: '«»', accent: 'violet' },
+  { id: 'speaking_20', category: 'habla', title: 'Conversación real', desc: 'Sumá 20 turnos o feedbacks en Habla', icon: '◌', accent: 'violet' },
+  { id: 'speaking_50', category: 'habla', title: 'Soltura oral', desc: 'Sumá 50 turnos o feedbacks en Habla', icon: '§', accent: 'amber' },
+  { id: 'combo_20', category: 'habla', title: 'Racha magistral', desc: 'Lográ un combo de 20 seguidas', icon: '20', accent: 'amber' },
+  // Estudio y exámenes
+  { id: 'wb_10', category: 'estudio', title: 'Tinta fresca', desc: 'Resolvé 10 ítems del Workbook', icon: '✎', accent: 'sky' },
+  { id: 'wb_50', category: 'estudio', title: 'Cuaderno lleno', desc: 'Resolvé 50 ítems del Workbook', icon: '▤', accent: 'sky' },
+  { id: 'vocab_10', category: 'estudio', title: 'Coleccionista', desc: 'Repasá o sumá 10 chunks de vocabulario', icon: 'Aa', accent: 'green' },
+  { id: 'exam_1', category: 'estudio', title: 'Bautismo IELTS', desc: 'Completá tu primer examen o simulacro', icon: 'I', accent: 'violet' },
+  { id: 'exam_5', category: 'estudio', title: 'Pulso de examen', desc: 'Completá 5 exámenes o simulacros', icon: 'V', accent: 'violet' },
+  // Experiencia y cofres
+  { id: 'first_xp', category: 'xp', title: 'Primera chispa', desc: 'Ganá tu primer XP', icon: '✦', accent: 'amber' },
+  { id: 'chest_1', category: 'xp', title: 'Cazador de cofres', desc: 'Abrí tu primer cofre diario', icon: '◆', accent: 'amber' },
+  { id: 'xp_500', category: 'xp', title: 'Medio millar', desc: 'Acumulá 500 XP totales', icon: 'V', accent: 'sky' },
+  { id: 'xp_1000', category: 'xp', title: 'Mil puntos', desc: 'Acumulá 1.000 XP totales', icon: 'M', accent: 'violet' },
+  { id: 'xp_2500', category: 'xp', title: 'Sello Janulus', desc: 'Acumulá 2.500 XP totales', icon: 'J', accent: 'amber' },
 ]
 
 export const XP_TABLE = {
@@ -92,8 +126,13 @@ function baseGameReq() {
     counts: { practice: 0, listening: 0, active: 0 },
     freezes: 1,
     best_combo: 0,
+    practice_total: 0,
+    listening_total: 0,
     perfect_dictations: 0,
+    workbook_total: 0,
+    vocab_total: 0,
     speaking_total: 0,
+    exams_total: 0,
     chests_total: 0,
     unlocked: [],
     all_blocks_done: false,
@@ -329,8 +368,13 @@ export function applyGameEvent(prevState, event, ctx = {}) {
     counts: nextCounts,
     freezes: Math.max(0, Math.floor(Number(base.freezes) || 0)),
     best_combo: Math.max(0, Math.floor(Number(base.bestCombo) || 0)),
+    practice_total: nextTotals.practice || 0,
+    listening_total: nextTotals.listening || 0,
     perfect_dictations: nextTotals.perfectDictations || 0,
+    workbook_total: nextTotals.workbook || 0,
+    vocab_total: nextTotals.vocab || 0,
     speaking_total: nextTotals.speaking || 0,
+    exams_total: nextTotals.exams || 0,
     chests_total: nextTotals.chests || 0,
     unlocked: base.unlockedAchievements || [],
     all_blocks_done: Boolean(ctx.allBlocksDone),
