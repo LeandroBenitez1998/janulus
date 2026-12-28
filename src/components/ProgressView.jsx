@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import '../GlassDashboard.css'
 import { flushDbSync, getDbSyncStatus, syncWithLocalDb } from '../dbSync.js'
 import {
@@ -16,22 +16,6 @@ import { formatInterval, getRetentionStats, getSrsSummary, getStatus, phraseKey 
 import ContributionSkyline from './ContributionSkyline.jsx'
 import NumberTicker from './NumberTicker.jsx'
 import StrandsFlowChart from './StrandsFlowChart.jsx'
-
-const GLASS_KEY = 'janulus.glass.v1'
-const DEFAULT_GLASS = { blur: 18, opacity: 0.68 }
-
-function loadGlassPrefs() {
-  try {
-    const raw = localStorage.getItem(GLASS_KEY)
-    if (!raw) return DEFAULT_GLASS
-    const parsed = JSON.parse(raw)
-    const blur = Math.min(28, Math.max(0, Number(parsed?.blur ?? DEFAULT_GLASS.blur)))
-    const opacity = Math.min(0.92, Math.max(0.45, Number(parsed?.opacity ?? DEFAULT_GLASS.opacity)))
-    return { blur, opacity }
-  } catch {
-    return DEFAULT_GLASS
-  }
-}
 
 const GROUPS = [
   { id: 'known', title: 'Aprendidas', className: 'group-known' },
@@ -76,19 +60,6 @@ export default function ProgressView({
   const [backupStatus, setBackupStatus] = useState(() => getBackupStatus())
   const [dbStatus, setDbStatus] = useState(() => getDbSyncStatus())
   const [syncMsg, setSyncMsg] = useState('')
-  const [glassOpen, setGlassOpen] = useState(false)
-  const [glass, setGlass] = useState(loadGlassPrefs)
-
-  useEffect(() => {
-    const root = document.documentElement.style
-    root.setProperty('--glass-blur', `${glass.blur}px`)
-    root.setProperty('--glass-opacity', String(glass.opacity))
-    try {
-      localStorage.setItem(GLASS_KEY, JSON.stringify(glass))
-    } catch {
-      /* ignore */
-    }
-  }, [glass])
 
   const handleSyncDb = async () => {
     setSyncMsg('Sincronizando…')
@@ -162,59 +133,9 @@ export default function ProgressView({
             <div className="progress-fill combo-fill-goal" style={{ width: `${lvl.pct}%` }} />
           </div>
         </div>
-        <div className="glass-ctl-wrap">
-          <div className="progress-circle" style={{ '--pct': `${pct}%` }}>
-            <span className="ring-value">{pct}%</span>
-            <span className="ring-label">preset {known}/{total}</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            onClick={() => setGlassOpen((v) => !v)}
-            aria-expanded={glassOpen}
-            aria-label="Ajustar efecto vidrio"
-          >
-            Vidrio
-          </button>
-          {glassOpen && (
-            <div className="glass-popover" role="dialog" aria-label="Ajustes de superficie vidrio">
-              <div className="glass-slider-row">
-                <div className="glass-slider-head">
-                  <span>Desenfoque</span>
-                  <span className="mono">{glass.blur}px</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="28"
-                  step="1"
-                  value={glass.blur}
-                  onChange={(e) => setGlass((g) => ({ ...g, blur: Number(e.target.value) }))}
-                />
-              </div>
-              <div className="glass-slider-row">
-                <div className="glass-slider-head">
-                  <span>Opacidad</span>
-                  <span className="mono">{Math.round(glass.opacity * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.45"
-                  max="0.92"
-                  step="0.02"
-                  value={glass.opacity}
-                  onChange={(e) => setGlass((g) => ({ ...g, opacity: Number(e.target.value) }))}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-small"
-                onClick={() => setGlass(DEFAULT_GLASS)}
-              >
-                Restablecer
-              </button>
-            </div>
-          )}
+        <div className="progress-circle" style={{ '--pct': `${pct}%` }}>
+          <span className="ring-value">{pct}%</span>
+          <span className="ring-label">preset {known}/{total}</span>
         </div>
       </div>
 
