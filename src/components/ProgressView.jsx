@@ -12,16 +12,10 @@ import {
 import { ACHIEVEMENT_CATEGORIES, ACHIEVEMENTS, getLevelInfo, mergeActivityWithFreezes } from '../gamification.js'
 import { SCIENCE_PILLARS } from '../science.js'
 import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
-import { formatInterval, getRetentionStats, getSrsSummary, getStatus, phraseKey } from '../srs.js'
+import { getRetentionStats, getSrsSummary, getStatus, phraseKey } from '../srs.js'
 import ContributionSkyline from './ContributionSkyline.jsx'
 import NumberTicker from './NumberTicker.jsx'
 import StrandsFlowChart from './StrandsFlowChart.jsx'
-
-const GROUPS = [
-  { id: 'known', title: 'Aprendidas', className: 'group-known' },
-  { id: 'learning', title: 'En repaso', className: 'group-learning' },
-  { id: 'new', title: 'Sin practicar', className: 'group-new' },
-]
 
 const KIND_ROWS = [
   { id: 'phrase', label: 'Frases de matriz' },
@@ -110,11 +104,7 @@ export default function ProgressView({
     return Object.entries(merged).map(([date, count]) => ({ date, count }))
   }, [coachState, game?.frozenDays])
   const total = phrases.length
-  const groups = GROUPS.map((g) => ({
-    ...g,
-    items: phrases.filter((p) => getStatus(srs, phraseKey(p.text)) === g.id),
-  }))
-  const known = groups.find((g) => g.id === 'known').items.length
+  const known = phrases.filter((p) => getStatus(srs, phraseKey(p.text)) === 'known').length
   const pct = total ? Math.round((known / total) * 100) : 0
 
   return (
@@ -373,40 +363,6 @@ export default function ProgressView({
             </div>
           )
         })}
-      </div>
-
-      <div className="groups-grid">
-        {groups.map((g) => (
-          <div className="card group-card" key={g.id}>
-            <h3 className={g.className}>
-              {g.title} ({g.items.length})
-            </h3>
-            {g.items.length === 0 ? (
-              <p className="muted small">
-                {g.id === 'known'
-                  ? 'Calificá frases como «Bien» o «Fácil» para verlas acá.'
-                  : g.id === 'learning'
-                    ? 'Las frases que marques «Otra vez» aparecen acá.'
-                    : 'Todo practicado en el preset actual.'}
-              </p>
-            ) : (
-              <ul className="phrase-list">
-                {g.items.slice(0, 60).map((p) => {
-                  const entry = srs[phraseKey(p.text)]
-                  return (
-                    <li key={p.text}>
-                      <span className="li-en">{p.text}</span>
-                      <span className="li-es">
-                        {p.es}
-                        {entry?.intervalDays > 0 ? ` · próx: ${formatInterval(entry.intervalDays)}` : ''}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
-        ))}
       </div>
 
       <div className="card panel-card">

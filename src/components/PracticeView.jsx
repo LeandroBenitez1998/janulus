@@ -47,6 +47,12 @@ const STATUS_LABEL = {
   known: 'Aprendida',
 }
 
+const GROUPS = [
+  { id: 'known', title: 'Aprendidas', className: 'group-known' },
+  { id: 'learning', title: 'En repaso', className: 'group-learning' },
+  { id: 'new', title: 'Sin practicar', className: 'group-new' },
+]
+
 export default function PracticeView({
   phrases,
   matrix,
@@ -229,8 +235,16 @@ export default function PracticeView({
   })
 
   const total = phrases.length
-  const known = phrases.filter((p) => getStatus(srs, phraseKey(p.text)) === 'known').length
-  const learning = phrases.filter((p) => getStatus(srs, phraseKey(p.text)) === 'learning').length
+  const phraseGroups = useMemo(
+    () =>
+      GROUPS.map((g) => ({
+        ...g,
+        items: phrases.filter((p) => getStatus(srs, phraseKey(p.text)) === g.id),
+      })),
+    [phrases, srs],
+  )
+  const known = phraseGroups[0].items.length
+  const learning = phraseGroups[1].items.length
   const dueCount = phrases.filter((p) => isDue(srs[phraseKey(p.text)])).length
   const pct = total ? Math.round((known / total) * 100) : 0
 
@@ -725,6 +739,40 @@ export default function PracticeView({
             onChange={(e) => speech.changeRate(Number(e.target.value))}
           />
         </div>
+      </div>
+
+      <div className="groups-grid">
+        {phraseGroups.map((g) => (
+          <div className="card group-card" key={g.id}>
+            <h3 className={g.className}>
+              {g.title} ({g.items.length})
+            </h3>
+            {g.items.length === 0 ? (
+              <p className="muted small">
+                {g.id === 'known'
+                  ? 'Calificá frases como «Bien» o «Fácil» para verlas acá.'
+                  : g.id === 'learning'
+                    ? 'Las frases que marques «Otra vez» aparecen acá.'
+                    : 'Todo practicado en el preset actual.'}
+              </p>
+            ) : (
+              <ul className="phrase-list">
+                {g.items.slice(0, 60).map((p) => {
+                  const entry = srs[phraseKey(p.text)]
+                  return (
+                    <li key={p.text}>
+                      <span className="li-en">{p.text}</span>
+                      <span className="li-es">
+                        {p.es}
+                        {entry?.intervalDays > 0 ? ` · próx: ${formatInterval(entry.intervalDays)}` : ''}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        ))}
       </div>
     </section>
   )
