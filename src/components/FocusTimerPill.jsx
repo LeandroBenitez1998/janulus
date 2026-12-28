@@ -4,6 +4,8 @@ import { playNotch, playQuest, playTick } from '../sound.js'
 
 const PRESETS = [5, 15, 25]
 const DEFAULT_PRESET_MIN = 15
+const MIN_CUSTOM_MIN = 1
+const MAX_CUSTOM_MIN = 180
 
 export default function FocusTimerPill({ onComplete }) {
   const popoverId = useId()
@@ -14,6 +16,7 @@ export default function FocusTimerPill({ onComplete }) {
 
   const [open, setOpen] = useState(false)
   const [presetMin, setPresetMin] = useState(DEFAULT_PRESET_MIN)
+  const [customInput, setCustomInput] = useState(String(DEFAULT_PRESET_MIN))
   const [remainingMs, setRemainingMs] = useState(DEFAULT_PRESET_MIN * 60_000)
   const [running, setRunning] = useState(false)
   const [done, setDone] = useState(false)
@@ -78,14 +81,27 @@ export default function FocusTimerPill({ onComplete }) {
   )
   const formatted = formatTimer(remainingSec)
 
-  const handleSelectPreset = (mins) => {
+  const applyMinutes = (mins) => {
+    const safe = Math.min(MAX_CUSTOM_MIN, Math.max(MIN_CUSTOM_MIN, Math.round(mins)))
     endAtRef.current = null
     completedRef.current = false
-    setPresetMin(mins)
-    setRemainingMs(mins * 60_000)
+    setPresetMin(safe)
+    setCustomInput(String(safe))
+    setRemainingMs(safe * 60_000)
     setRunning(false)
     setDone(false)
     playNotch()
+  }
+
+  const handleSelectPreset = (mins) => {
+    applyMinutes(mins)
+  }
+
+  const handleApplyCustom = (e) => {
+    e.preventDefault()
+    const parsed = Number(customInput)
+    if (!Number.isFinite(parsed) || parsed <= 0) return
+    applyMinutes(parsed)
   }
 
   const handleToggleRun = () => {
@@ -224,6 +240,26 @@ export default function FocusTimerPill({ onComplete }) {
               </button>
             ))}
           </div>
+
+          <form className="focus-custom-row" onSubmit={handleApplyCustom}>
+            <label className="focus-custom-lbl" htmlFor={`${popoverId}-custom`}>
+              Minutos
+            </label>
+            <input
+              id={`${popoverId}-custom`}
+              type="number"
+              min={MIN_CUSTOM_MIN}
+              max={MAX_CUSTOM_MIN}
+              inputMode="numeric"
+              className="focus-custom-input mono"
+              value={customInput}
+              onChange={(e) => setCustomInput(e.target.value)}
+              aria-label="Minutos personalizados"
+            />
+            <button type="submit" className="focus-custom-btn">
+              Fijar
+            </button>
+          </form>
 
           <div className="focus-actions">
             <button
