@@ -760,12 +760,26 @@ export default function PracticeView({
                 {g.items.slice(0, 60).map((p) => {
                   const entry = srs[phraseKey(p.text)]
                   return (
-                    <li key={p.text}>
-                      <span className="li-en">{p.text}</span>
-                      <span className="li-es">
-                        {p.es}
-                        {entry?.intervalDays > 0 ? ` · próx: ${formatInterval(entry.intervalDays)}` : ''}
-                      </span>
+                    <li key={p.text} className="phrase-list-row">
+                      <div className="phrase-list-copy">
+                        <span className="li-en">{p.text}</span>
+                        <span className="li-es">
+                          {p.es}
+                          {entry?.intervalDays > 0 ? ` · próx: ${formatInterval(entry.intervalDays)}` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="phrase-play-btn"
+                        aria-label={`Escuchar ${p.text}`}
+                        title="Escuchar frase"
+                        onClick={() => speech.speak(p.text)}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                        </svg>
+                      </button>
                     </li>
                   )
                 })}

@@ -172,11 +172,18 @@ export default function TodayView({
           <p className="muted small">
             {LEVEL_META[activeLevel]}
             {strands.totalSeconds > 0 && (
-              <> · Vía a reforzar hoy: <strong>{strands.weakest.label}</strong> ({strands.weakest.formattedTime} / {strandTargets[strands.weakest.id]} min)</>
+              <>
+                {' · '}
+                Vía a reforzar:{' '}
+                <button
+                  type="button"
+                  className="link-btn small"
+                  onClick={() => onNavigate?.(strands.weakest.tab)}
+                >
+                  <strong>{strands.weakest.label}</strong> ({strands.weakest.formattedTime} / {strandTargets[strands.weakest.id]}m) →
+                </button>
+              </>
             )}
-          </p>
-          <p className="muted mono small" style={{ marginTop: 4 }}>
-            Meta por vía hoy ({plan.totalMinutes} min): Input {strandTargets.input}m · Output {strandTargets.output}m · Foco {strandTargets.focus}m · Fluidez {strandTargets.fluency}m
           </p>
         </div>
 

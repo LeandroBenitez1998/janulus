@@ -75,6 +75,7 @@ import { useAutoCoach } from './useAutoCoach.js'
 import { useStrandTracker } from './useStrandTracker.js'
 import AutoCoachCard from './components/AutoCoachCard.jsx'
 import CelebrationLayer from './components/CelebrationLayer.jsx'
+import CommandPalette from './components/CommandPalette.jsx'
 import DocsView from './components/DocsView.jsx'
 import DopamineHud from './components/DopamineHud.jsx'
 import FocusTimerPill from './components/FocusTimerPill.jsx'
@@ -90,7 +91,6 @@ import ReviewQueueModal from './components/ReviewQueueModal.jsx'
 import SpeakingView from './components/SpeakingView.jsx'
 import StudyView from './components/StudyView.jsx'
 import TodayView from './components/TodayView.jsx'
-import TutorDock from './components/TutorDock.jsx'
 
 const TABS = ROUTES.map(({ id, label }) => ({ id, label }))
 
@@ -119,6 +119,7 @@ export default function App() {
   const [speakingMode, setSpeakingMode] = useState('roleplay')
   const [studySubtab, setStudySubtab] = useState('workbook')
   const [examActivity, setExamActivity] = useState(null)
+  const [cmdkOpen, setCmdkOpen] = useState(false)
   const { strandsState } = useStrandTracker({
     tab,
     practiceMode,
@@ -731,6 +732,17 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [tab])
 
+  useEffect(() => {
+    const onCmdK = (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault()
+        setCmdkOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onCmdK)
+    return () => window.removeEventListener('keydown', onCmdK)
+  }, [])
+
   const comboCount =
     matrix.subjects.length *
     matrix.patterns.length *
@@ -759,6 +771,19 @@ export default function App() {
           </div>
 
           <div className="topbar-controls">
+            <button
+              type="button"
+              className="hud-pill hud-cmdk"
+              onClick={() => setCmdkOpen(true)}
+              aria-label="Abrir paleta de comandos (Cmd+K)"
+              title="Buscar secciones, presets, temas o acciones (⌘K / Ctrl+K)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <kbd className="hud-cmdk-kbd">⌘K</kbd>
+            </button>
             <FocusTimerPill
               onComplete={(mins) =>
                 showToast(`Bloque de ${mins} min listo · Descansá 2–5 min`)
@@ -1016,32 +1041,26 @@ export default function App() {
         />
       )}
 
-      <TutorDock
-        tab={tab}
-        subMode={
-          tab === 'practice'
-            ? practiceMode
-            : tab === 'listening'
-              ? listeningMode
-              : tab === 'speaking'
-                ? speakingMode
-                : tab === 'study'
-                  ? studySubtab
-                  : examActivity || ''
-        }
-        activeLevel={activeLevel}
-        curriculum={curriculum}
-        lastTopicId={lastTopicId}
-        srs={srs}
-        strandsState={strandsState}
-        coachState={coachState}
-        game={game}
-        streak={streak}
-        placement={placement}
-        speech={speech}
-        onNavigate={setTab}
-        onSpeakingEvent={handleSpeakingEvent}
-      />
+      {cmdkOpen && (
+        <CommandPalette
+          onClose={() => setCmdkOpen(false)}
+          dueCount={dueItems.length}
+          activeLevel={activeLevel}
+          curriculum={curriculum}
+          srs={srs}
+          soundEnabled={game.soundEnabled !== false}
+          autoReviewEnabled={autoCoach.enabled}
+          onNavigate={setTab}
+          onOpenPreset={handleOpenPreset}
+          onOpenStudy={handleOpenStudy}
+          onOpenDueReview={openDueReview}
+          onOpenPlacement={openPlacement}
+          onSelectLevel={handleSelectLevel}
+          onToggleSound={handleToggleSound}
+          onToggleAutoReview={autoCoach.toggleEnabled}
+          onNotify={showToast}
+        />
+      )}
     </div>
   )
 }
