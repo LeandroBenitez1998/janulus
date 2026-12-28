@@ -108,7 +108,7 @@ scripts/
 
 Este proyecto sigue **SemVer** con tags en Git y GitHub Releases:
 
-- **`v1.0.0`** — motor completo de lógica pura en Blood `0.0.25` (ABI `v0.6.0`), servidor local `http` + `bsqlite` con autoguardado, metas diarias por vía, dashboard editorial glass en `/` y `/progreso`, recuperación de glosas legacy en SRS y pipeline de contenido sanitizado para repositorio público.
+- **`v0.0.1`** — motor completo de lógica pura en Blood `0.0.25` (ABI `v0.6.0`), servidor local `http` + `bsqlite` con autoguardado, metas diarias por vía, dashboard editorial glass en `/` y `/progreso`, recuperación de glosas legacy en SRS y pipeline de contenido sanitizado para repositorio público.
 
 ## Alcance y límites
 
