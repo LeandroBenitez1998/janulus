@@ -71,6 +71,7 @@ export default function MatrixView({
   comboCount,
   phraseCount,
   onReset,
+  onBackToPractice,
 }) {
   const updateField = (col, index, field, value) => {
     const rows = matrix[col].map((row, i) => (i === index ? { ...row, [field]: value } : row))
@@ -93,6 +94,16 @@ export default function MatrixView({
     <section className="matrix">
       <div className="matrix-top">
         <div>
+          {onBackToPractice && (
+            <button
+              type="button"
+              className="link-btn small"
+              style={{ marginBottom: 6, display: 'inline-block' }}
+              onClick={onBackToPractice}
+            >
+              ← Volver a Práctica
+            </button>
+          )}
           <h2>Matriz de permutación v2</h2>
           <p className="muted">
             El motor en <strong>Blood</strong> expande sujeto × patrón × acción × polaridad

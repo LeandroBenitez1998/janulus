@@ -14,6 +14,7 @@ import { SCIENCE_PILLARS } from '../science.js'
 import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
 import { getRetentionStats, getSrsSummary, getStatus, phraseKey } from '../srs.js'
 import ContributionSkyline from './ContributionSkyline.jsx'
+import ErrorInboxCard from './ErrorInboxCard.jsx'
 import NumberTicker from './NumberTicker.jsx'
 import StrandsFlowChart from './StrandsFlowChart.jsx'
 
@@ -27,12 +28,16 @@ const KIND_ROWS = [
 
 export default function ProgressView({
   phrases,
+  activeLevel = 'A1',
   srs,
   coachState,
   game,
   strandsState,
   streak = 0,
   placement,
+  speech,
+  onEnrollSrs,
+  onAddToMatrix,
   onNavigate,
   onOpenPlacement,
   onOpenLeeches,
@@ -367,6 +372,14 @@ export default function ProgressView({
           )
         })}
       </div>
+
+      <ErrorInboxCard
+        activeLevel={activeLevel}
+        srs={srs}
+        speech={speech}
+        onEnrollSrs={onEnrollSrs}
+        onAddToMatrix={onAddToMatrix}
+      />
 
       <div className="card panel-card">
         <div className="panel-head">

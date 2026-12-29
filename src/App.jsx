@@ -65,9 +65,9 @@ import {
   saveSrs,
 } from './srs.js'
 import {
+  NAV_ROUTES,
   navigateToTab,
   resolveTabFromPath,
-  ROUTES,
   titleForTab,
 } from './router.js'
 import { useSpeech } from './useSpeech.js'
@@ -92,7 +92,7 @@ import SpeakingView from './components/SpeakingView.jsx'
 import StudyView from './components/StudyView.jsx'
 import TodayView from './components/TodayView.jsx'
 
-const TABS = ROUTES.map(({ id, label }) => ({ id, label }))
+const TABS = NAV_ROUTES.map(({ id, label }) => ({ id, label }))
 
 function initialTabFromPath() {
   if (typeof window === 'undefined') return 'today'
@@ -802,7 +802,11 @@ export default function App() {
 
         <GooeyNav
           items={TABS}
-          activeIndex={TABS.findIndex((t) => t.id === tab)}
+          activeIndex={TABS.findIndex(
+            (t) =>
+              t.id ===
+              (tab === 'matrix' ? 'practice' : tab === 'docs' ? 'progress' : tab),
+          )}
           onChange={(index) => {
             playTab()
             setTab(TABS[index].id)
@@ -893,6 +897,7 @@ export default function App() {
             onOpenStudy={handleOpenStudy}
             onModeChange={setPracticeMode}
             onMistake={autoCoach.reportMistake}
+            onOpenMatrix={() => setTab('matrix')}
             speech={speech}
           />
         )}
@@ -975,17 +980,22 @@ export default function App() {
             comboCount={comboCount}
             phraseCount={phrases.length}
             onReset={resetMatrix}
+            onBackToPractice={() => setTab('practice')}
           />
         )}
         {tab === 'progress' && (
           <ProgressView
             phrases={phrases}
+            activeLevel={activeLevel}
             srs={srs}
             coachState={coachState}
             game={game}
             strandsState={strandsState}
             streak={streak}
             placement={placement}
+            speech={speech}
+            onEnrollSrs={handleEnrollSrs}
+            onAddToMatrix={handleAddChunkToMatrix}
             onNavigate={setTab}
             onOpenPlacement={openPlacement}
             onOpenLeeches={openLeechReview}
@@ -1001,7 +1011,16 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>Método Janulus · Base A1→C1 (Workbook · Gramática · Vocabulario · Matriz v2)</span>
+        <span>
+          Método Janulus · Base A1→C1 ·{' '}
+          <button
+            type="button"
+            className="link-btn small"
+            onClick={() => setTab('docs')}
+          >
+            Documentación
+          </button>
+        </span>
         <span className="muted">
           Blood 0.0.25 (ABI v0.3 · Matriz + Diff LCS + SM-2) → WASM
           {engine.ms != null ? ` · motor: ${engine.ms.toFixed(1)} ms` : ''}

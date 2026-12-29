@@ -5,16 +5,18 @@
  */
 
 export const ROUTES = [
-  { id: 'today', label: 'Hoy', path: '/', title: 'Hoy · Janulus Studio', aliases: ['/hoy', '/today'] },
-  { id: 'practice', label: 'Práctica', path: '/practica', title: 'Práctica · Janulus Studio', aliases: ['/practice'] },
-  { id: 'listening', label: 'Oído', path: '/oido', title: 'Oído · Janulus Studio', aliases: ['/listening'] },
-  { id: 'speaking', label: 'Habla', path: '/habla', title: 'Habla · Janulus Studio', aliases: ['/speaking'] },
-  { id: 'study', label: 'Estudio', path: '/estudio', title: 'Estudio · Janulus Studio', aliases: ['/study'] },
-  { id: 'exams', label: 'Exámenes', path: '/examenes', title: 'Exámenes · Janulus Studio', aliases: ['/exams'] },
-  { id: 'matrix', label: 'Matriz', path: '/matriz', title: 'Matriz · Janulus Studio', aliases: ['/matrix'] },
-  { id: 'progress', label: 'Progreso', path: '/progreso', title: 'Progreso · Janulus Studio', aliases: ['/progress'] },
-  { id: 'docs', label: 'Docs', path: '/docs', title: 'Docs · Janulus Studio', aliases: ['/documentacion'] },
+  { id: 'today', label: 'Hoy', path: '/', title: 'Hoy · Janulus Studio', aliases: ['/hoy', '/today'], nav: true },
+  { id: 'practice', label: 'Práctica', path: '/practica', title: 'Práctica · Janulus Studio', aliases: ['/practice'], nav: true },
+  { id: 'listening', label: 'Oído', path: '/oido', title: 'Oído · Janulus Studio', aliases: ['/listening'], nav: true },
+  { id: 'speaking', label: 'Habla', path: '/habla', title: 'Habla · Janulus Studio', aliases: ['/speaking'], nav: true },
+  { id: 'study', label: 'Estudio', path: '/estudio', title: 'Estudio · Janulus Studio', aliases: ['/study'], nav: true },
+  { id: 'exams', label: 'Exámenes', path: '/examenes', title: 'Exámenes · Janulus Studio', aliases: ['/exams'], nav: true },
+  { id: 'matrix', label: 'Matriz', path: '/matriz', title: 'Matriz · Janulus Studio', aliases: ['/matrix'], nav: false },
+  { id: 'progress', label: 'Progreso', path: '/progreso', title: 'Progreso · Janulus Studio', aliases: ['/progress'], nav: true },
+  { id: 'docs', label: 'Docs', path: '/docs', title: 'Docs · Janulus Studio', aliases: ['/documentacion'], nav: false },
 ]
+
+export const NAV_ROUTES = ROUTES.filter((r) => r.nav !== false)
 
 const BY_ID = new Map(ROUTES.map((r) => [r.id, r]))
 

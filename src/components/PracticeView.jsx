@@ -66,6 +66,7 @@ export default function PracticeView({
   onOpenStudy,
   onModeChange,
   onMistake,
+  onOpenMatrix,
   speech,
 }) {
   const [studyMode, setStudyMode] = useState('recall')
@@ -324,15 +325,26 @@ export default function PracticeView({
           ))}
         </div>
 
-        {dueTotalGlobal > 0 && onOpenReviewQueue && (
-          <button
-            type="button"
-            className="btn btn-primary btn-small"
-            onClick={onOpenReviewQueue}
-          >
-            Repasar cola vencida ({dueTotalGlobal})
-          </button>
-        )}
+        <div className="actions-row">
+          {onOpenMatrix && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={onOpenMatrix}
+            >
+              Editar matriz
+            </button>
+          )}
+          {dueTotalGlobal > 0 && onOpenReviewQueue && (
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={onOpenReviewQueue}
+            >
+              Repasar cola vencida ({dueTotalGlobal})
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="stats-row">

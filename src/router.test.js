@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { pathForTab, resolveTabFromPath, ROUTES, titleForTab } from './router.js'
+import { NAV_ROUTES, pathForTab, resolveTabFromPath, ROUTES, titleForTab } from './router.js'
 
 describe('SPA path router', () => {
   test('maps every route path and ES/EN alias cleanly', () => {
@@ -32,5 +32,16 @@ describe('SPA path router', () => {
       expect(paths.has(r.path)).toBe(false)
       paths.add(r.path)
     }
+    expect(NAV_ROUTES.map((r) => r.id)).toEqual([
+      'today',
+      'practice',
+      'listening',
+      'speaking',
+      'study',
+      'exams',
+      'progress',
+    ])
+    expect(resolveTabFromPath('/matriz')).toBe('matrix')
+    expect(resolveTabFromPath('/docs')).toBe('docs')
   })
 })
