@@ -18,6 +18,7 @@ export const BACKUP_KEYS = [
   'janulus.exams.v1',
   'janulus.ollama.url.v1',
   'janulus.ollama.model.v1',
+  'janulus.auto_review.v1',
   'janulus.voice.v1',
   'janulus.rate.v1',
 ]

@@ -87,6 +87,9 @@ export function recordErrors(errors, level = '', source = 'roleplay') {
   } catch {
     /* almacenamiento no disponible */
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('janulus:errors-updated', { detail: next }))
+  }
   return next
 }
 
@@ -246,6 +249,7 @@ const SOURCE_LABELS = {
   dictado: 'dictation attempt',
   shadowing: 'speech-to-text shadowing transcript (NOT raw audio)',
   srs: 'spaced-repetition recall attempt',
+  workbook: 'workbook grammar exercise attempt',
 }
 
 export function buildAutoMistakeMessages({

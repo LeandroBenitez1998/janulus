@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { beginActiveCapture } from './activeCapture.js'
 import { playTally, playWrap } from './sound.js'
 
 /** Browser SpeechRecognition hook (Web Speech API) for speaking practice. */
@@ -14,10 +15,19 @@ export function useMic({ lang = 'en-US' } = {}) {
   const recRef = useRef(null)
   const onFinalRef = useRef(null)
   const listeningRef = useRef(false)
+  const releaseCaptureRef = useRef(null)
+
+  const releaseCapture = useCallback(() => {
+    if (releaseCaptureRef.current) {
+      releaseCaptureRef.current()
+      releaseCaptureRef.current = null
+    }
+  }, [])
 
   const stop = useCallback(() => {
     const wasListening = listeningRef.current
     listeningRef.current = false
+    releaseCapture()
     try {
       recRef.current?.stop()
     } catch {
@@ -26,18 +36,19 @@ export function useMic({ lang = 'en-US' } = {}) {
     setListening(false)
     setInterim('')
     if (wasListening) playWrap()
-  }, [])
+  }, [releaseCapture])
 
   useEffect(() => {
     return () => {
       listeningRef.current = false
+      releaseCapture()
       try {
         recRef.current?.stop()
       } catch {
         /* ignore */
       }
     }
-  }, [])
+  }, [releaseCapture])
 
   const start = useCallback(
     (onFinal) => {
@@ -54,6 +65,8 @@ export function useMic({ lang = 'en-US' } = {}) {
       rec.interimResults = true
       rec.onstart = () => {
         listeningRef.current = true
+        releaseCapture()
+        releaseCaptureRef.current = beginActiveCapture()
         setListening(true)
       }
       rec.onresult = (event) => {
@@ -69,12 +82,14 @@ export function useMic({ lang = 'en-US' } = {}) {
       }
       rec.onerror = (ev) => {
         listeningRef.current = false
+        releaseCapture()
         setError(ev.error === 'not-allowed' ? 'Permiso de micrófono denegado.' : `Mic: ${ev.error}`)
         setListening(false)
       }
       rec.onend = () => {
         const wasListening = listeningRef.current
         listeningRef.current = false
+        releaseCapture()
         setListening(false)
         setInterim('')
         if (wasListening) playWrap()
@@ -88,7 +103,7 @@ export function useMic({ lang = 'en-US' } = {}) {
         setListening(false)
       }
     },
-    [Recognition, lang, stop],
+    [Recognition, lang, stop, releaseCapture],
   )
 
   return {

@@ -67,6 +67,7 @@ pub fn is_allowed_key(k: str) -> bool {
     k == "janulus.exams.v1" ||
     k == "janulus.ollama.url.v1" ||
     k == "janulus.ollama.model.v1" ||
+    k == "janulus.auto_review.v1" ||
     k == "janulus.voice.v1" ||
     k == "janulus.rate.v1" ||
     k == "janulus.last_backup_at.v1"

@@ -232,7 +232,10 @@ export default function ProgressView({
             </div>
           )}
           <p className="muted small strand-note">
-            Medición real por tiempo activo: pausa tras 90 s sin interacción (sigue corriendo si suena audio o voz). Excluye menús, Matriz y Docs.
+            Medición real por tiempo activo: pausa tras 90 s sin interacción (sigue corriendo si suena audio, voz o tenés el mic activo). Excluye menús, Matriz y Docs.
+          </p>
+          <p className="muted mono small strand-note" style={{ marginTop: 4 }}>
+            Volumen real acumulado: {game?.totals?.practice || 0} frases · {game?.totals?.listening || 0} oído · {game?.totals?.speaking || 0} turnos habla · {game?.totals?.workbook || 0} workbook · {game?.totals?.exams || 0} exámenes
           </p>
         </div>
 

@@ -2,11 +2,17 @@ import { useEffect, useState } from 'react'
 import { loadIeltsGuides } from '../content.js'
 import { useMic } from '../useMic.js'
 
-export default function IeltsSpeakingModelsPanel({ speech, onSaveSrs, onAddToMatrix }) {
+export default function IeltsSpeakingModelsPanel({
+  speech,
+  onSaveSrs,
+  onAddToMatrix,
+  onSpeakingEvent,
+}) {
   const [guides, setGuides] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [answer, setAnswer] = useState('')
   const [revealed, setRevealed] = useState(false)
+  const [creditedIds, setCreditedIds] = useState(() => new Set())
   const mic = useMic({ lang: 'en-US' })
 
   useEffect(() => {
@@ -101,7 +107,19 @@ export default function IeltsSpeakingModelsPanel({ speech, onSaveSrs, onAddToMat
                 {mic.listening ? '● Grabando… (detener)' : 'Responder con Mic'}
               </button>
             )}
-            <button type="button" className="btn btn-primary btn-small" onClick={() => setRevealed((v) => !v)}>
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={() => {
+                const nextOpen = !revealed
+                setRevealed(nextOpen)
+                const wordCount = answer.trim().split(/\s+/).filter(Boolean).length
+                if (nextOpen && active?.id && wordCount >= 3 && !creditedIds.has(active.id)) {
+                  setCreditedIds((prev) => new Set(prev).add(active.id))
+                  onSpeakingEvent?.('speaking:turn')
+                }
+              }}
+            >
               {revealed ? 'Ocultar modelo' : 'Revelar respuesta modelo'}
             </button>
           </div>

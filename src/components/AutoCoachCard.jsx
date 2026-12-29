@@ -3,6 +3,7 @@ const SOURCE_META = {
   dictado: { label: 'Dictado', modeTag: 'oído' },
   shadowing: { label: 'Shadowing', modeTag: 'transcripción' },
   srs: { label: 'Cola SRS', modeTag: 'texto' },
+  workbook: { label: 'Workbook', modeTag: 'texto' },
 }
 
 export default function AutoCoachCard({

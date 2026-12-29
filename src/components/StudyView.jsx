@@ -35,6 +35,7 @@ export default function StudyView({
   onAddToMatrix,
   onOpenPreset,
   onSubtabChange,
+  onMistake,
 }) {
   const [subtab, setSubtab] = useState('workbook')
 
@@ -232,6 +233,7 @@ export default function StudyView({
               srs={srs}
               speech={speech}
               onGradeItem={onGradeItem}
+              onMistake={onMistake}
               onOpenPreset={onOpenPreset}
               onGoGrammar={() => setSubtab('grammar')}
             />

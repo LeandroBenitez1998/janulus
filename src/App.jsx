@@ -942,6 +942,7 @@ export default function App() {
             onAddToMatrix={handleAddChunkToMatrix}
             onOpenPreset={handleOpenPreset}
             onSubtabChange={setStudySubtab}
+            onMistake={autoCoach.reportMistake}
           />
         )}
         {tab === 'exams' && (

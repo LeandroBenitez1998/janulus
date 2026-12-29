@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { beginActiveCapture } from '../activeCapture.js'
 import { shuffle } from '../data.js'
 import { detectConnectedSpeech, diffDictation } from '../listening.js'
 import { getStatus, listeningKey } from '../srs.js'
@@ -26,6 +27,7 @@ export default function ShadowingPanel({ items, speech, srs, onGradeItem, onMist
   const streamRef = useRef(null)
   const chunksRef = useRef([])
   const recUrlRef = useRef('')
+  const releaseRecCaptureRef = useRef(null)
   const mic = useMic({ lang: 'en-US' })
   const stopMic = mic.stop
 
@@ -42,6 +44,10 @@ export default function ShadowingPanel({ items, speech, srs, onGradeItem, onMist
       } catch {
         /* ignore */
       }
+    }
+    if (releaseRecCaptureRef.current) {
+      releaseRecCaptureRef.current()
+      releaseRecCaptureRef.current = null
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop())
@@ -186,6 +192,10 @@ export default function ShadowingPanel({ items, speech, srs, onGradeItem, onMist
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
       }
       recorder.onstop = () => {
+        if (releaseRecCaptureRef.current) {
+          releaseRecCaptureRef.current()
+          releaseRecCaptureRef.current = null
+        }
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
         chunksRef.current = []
         if (blob.size > 0) {
@@ -200,6 +210,7 @@ export default function ShadowingPanel({ items, speech, srs, onGradeItem, onMist
         setRecording(false)
       }
       recorder.start()
+      releaseRecCaptureRef.current = beginActiveCapture()
       setRecording(true)
     } catch {
       setRecError('No se pudo acceder al micrófono. Revisá el permiso del navegador.')

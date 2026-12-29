@@ -29,6 +29,7 @@ export default function WorkbookPanel({
   srs,
   speech,
   onGradeItem,
+  onMistake,
   onOpenPreset,
   onGoGrammar,
 }) {
@@ -64,6 +65,14 @@ export default function WorkbookPanel({
     const result = checkAnswer(inputs[id] || '', item.answer)
     setChecked((prev) => ({ ...prev, [id]: result }))
     if (!result.empty && item.answer) {
+      if (!result.match) {
+        onMistake?.({
+          expected: item.answer,
+          heard: (inputs[id] || '').trim(),
+          source: 'workbook',
+          level: topic.level || '',
+        })
+      }
       onGradeItem(
         id,
         result.match ? 'good' : 'again',

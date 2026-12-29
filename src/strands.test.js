@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { beginActiveCapture, hasActiveCapture } from './activeCapture.js'
 import { initEngine } from './engine.js'
 import {
   addStrandSeconds,
@@ -132,5 +133,17 @@ describe('real-time Paul Nation Four Strands', () => {
 
     const enrollRes = applyGameEvent(listRes.state, { type: 'vocab:review' })
     expect(enrollRes.state.combo).toBe(0)
+  })
+
+  test('activeCapture tracks overlapping mic/recorder sessions idempotently', () => {
+    expect(hasActiveCapture()).toBe(false)
+    const releaseA = beginActiveCapture()
+    const releaseB = beginActiveCapture()
+    expect(hasActiveCapture()).toBe(true)
+    releaseA()
+    releaseA()
+    expect(hasActiveCapture()).toBe(true)
+    releaseB()
+    expect(hasActiveCapture()).toBe(false)
   })
 })

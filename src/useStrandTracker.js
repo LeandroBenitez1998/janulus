@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { hasActiveCapture } from './activeCapture.js'
 import { todayKey } from './coach.js'
 import {
   addStrandSeconds,
@@ -11,6 +12,7 @@ import {
 const TICK_MS = 5000
 
 function isMediaPlaying() {
+  if (hasActiveCapture()) return true
   if (typeof document === 'undefined') return false
   try {
     if (window.speechSynthesis?.speaking) return true

@@ -54,6 +54,15 @@ export default function SpeakingView({
   const [checking, setChecking] = useState(false)
   const [errorLog, setErrorLog] = useState(loadErrorLog)
 
+  useEffect(() => {
+    const onUpdated = (ev) => {
+      if (Array.isArray(ev?.detail)) setErrorLog(ev.detail)
+      else setErrorLog(loadErrorLog())
+    }
+    window.addEventListener('janulus:errors-updated', onUpdated)
+    return () => window.removeEventListener('janulus:errors-updated', onUpdated)
+  }, [])
+
   const refreshStatus = useCallback(
     async (targetUrl = url) => {
       setChecking(true)
@@ -224,6 +233,7 @@ export default function SpeakingView({
           speech={speech}
           onSaveSrs={onEnrollSrs}
           onAddToMatrix={onAddToMatrix}
+          onSpeakingEvent={onSpeakingEvent}
         />
       ) : (
         <div className="card panel-card">
