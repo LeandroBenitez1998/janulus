@@ -6,6 +6,7 @@ import {
   loadOllamaModel,
   loadOllamaUrl,
   pickDefaultModel,
+  removeErrorById,
   saveOllamaModel,
   saveOllamaUrl,
 } from '../ollama.js'
@@ -243,21 +244,79 @@ export default function SpeakingView({
           </div>
           {errorLog.length === 0 ? (
             <p className="muted small">
-              Todavía no hay errores guardados. Hacé un roleplay o un resumen y tocá «Terminar y corregir».
+              Todavía no hay errores guardados. Se suman automáticamente desde Práctica, Dictado, Shadowing, Workbook, Cola SRS, Roleplay y Resumir historia.
             </p>
           ) : (
             <div className="feedback-errors">
-              {errorLog.map((err) => (
-                <div className="error-item" key={err.id}>
-                  <div className="panel-head">
-                    <span className="kind-chip kind-wb">{err.source}</span>
-                    <span className="muted mono small">{err.level}</span>
+              {errorLog.map((err) => {
+                const betterText = String(err.better || '').trim()
+                const norm = betterText.toLowerCase().replace(/\s+/g, ' ')
+                let hash = 0
+                for (let i = 0; i < norm.length; i += 1) hash = (hash * 31 + norm.charCodeAt(i)) >>> 0
+                const errSrsKey = `speaking:err:${hash}`
+                const inSrs = Boolean(srs?.[errSrsKey])
+                return (
+                  <div className="error-item" key={err.id}>
+                    <div className="panel-head">
+                      <span className="kind-chip kind-wb">{err.source}</span>
+                      <span className="muted mono small">{err.level}</span>
+                    </div>
+                    {err.heard && <p className="error-heard">Tu intento: {err.heard}</p>}
+                    {betterText && <p className="error-better">Objetivo: {betterText}</p>}
+                    {err.whyEs && <p className="muted small">{err.whyEs}</p>}
+                    <div className="actions-row" style={{ marginTop: 8 }}>
+                      {betterText && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          onClick={() => speech.speak(betterText)}
+                        >
+                          Escuchar
+                        </button>
+                      )}
+                      {betterText && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          disabled={inSrs}
+                          onClick={() =>
+                            onEnrollSrs?.(errSrsKey, 'speaking', {
+                              level: err.level || activeLevel,
+                              prompt: err.heard || err.whyEs || 'Corregí este error',
+                              better: betterText,
+                              text: betterText,
+                              whyEs: err.whyEs || '',
+                            })
+                          }
+                        >
+                          {inSrs ? 'En SRS' : '+ SRS'}
+                        </button>
+                      )}
+                      {betterText && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          onClick={() =>
+                            onAddToMatrix?.({
+                              en: betterText.slice(0, 80),
+                              es: err.heard || err.source || 'Error frecuente',
+                            })
+                          }
+                        >
+                          + Matriz
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => setErrorLog(removeErrorById(err.id))}
+                      >
+                        Resuelto
+                      </button>
+                    </div>
                   </div>
-                  {err.heard && <p className="error-heard">Dijiste: {err.heard}</p>}
-                  {err.better && <p className="error-better">Mejor: {err.better}</p>}
-                  {err.whyEs && <p className="muted small">{err.whyEs}</p>}
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

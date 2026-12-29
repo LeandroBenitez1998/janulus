@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { loadWorkbook } from '../content.js'
 import { detectConnectedSpeech } from '../listening.js'
 import { lookupPresetPhraseMeta } from '../presets.js'
 import { detectL1Trap, getRecallVerdict } from '../science.js'
@@ -13,7 +14,20 @@ const KIND_LABEL = {
   speaking: 'Habla',
 }
 
-function getCardData(item, activePhraseMap) {
+function parseWbExerciseId(item) {
+  if (item?.meta?.exId) return item.meta.exId
+  const match = String(item?.key || '').match(/^wb:([^:]+):/)
+  return match ? match[1] : ''
+}
+
+function cleanInstructionText(text) {
+  return String(text || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\)([a-záéíóúñ])/gi, ') $1')
+    .trim()
+}
+
+function getCardData(item, activePhraseMap, wbInstructionMap) {
   const meta = item?.meta || {}
   const kind = item?.kind || 'phrase'
   if (kind === 'vocab') {
@@ -31,15 +45,23 @@ function getCardData(item, activePhraseMap) {
     }
   }
   if (kind === 'wb') {
+    const exId = parseWbExerciseId(item)
+    const rawInstruction = meta.instruction || (exId ? wbInstructionMap?.get(exId) : '') || ''
+    const instruction = cleanInstructionText(rawInstruction)
+    const recoveredMeta =
+      !meta.instruction && instruction
+        ? { ...meta, ...(exId ? { exId } : {}), instruction }
+        : null
     return {
-      promptLabel: 'Completá o recordá la respuesta del workbook',
+      promptLabel: instruction ? 'Workbook · Consigna' : 'Completá o recordá la respuesta del workbook',
+      instruction,
       prompt: meta.prompt || item.key,
       subPrompt: meta.topicId ? `Tema ${meta.topicId}` : '',
       answer: meta.answer || '',
       extra: '',
       audioText: meta.answer || '',
       blindAudio: false,
-      recoveredMeta: null,
+      recoveredMeta,
     }
   }
   if (kind === 'listening') {
@@ -144,8 +166,38 @@ export default function ReviewQueueModal({
   const [revealed, setRevealed] = useState(false)
   const [verdict, setVerdict] = useState(null)
   const [doneCount, setDoneCount] = useState(0)
+  const [wbInstructionMap, setWbInstructionMap] = useState(null)
   const inputRef = useRef(null)
   const mic = useMic({ lang: 'en-US' })
+
+  const needsWbLookup = useMemo(
+    () => (queue || []).some((it) => it?.kind === 'wb' && !it?.meta?.instruction),
+    [queue],
+  )
+
+  useEffect(() => {
+    if (!needsWbLookup) return undefined
+    let alive = true
+    loadWorkbook()
+      .then((wb) => {
+        if (!alive || !wb?.levels) return
+        const map = new Map()
+        for (const lvl of Object.values(wb.levels)) {
+          for (const topic of lvl?.topics || []) {
+            for (const ex of topic?.exercises || []) {
+              if (ex?.id && ex?.instruction) {
+                map.set(ex.id, ex.instruction)
+              }
+            }
+          }
+        }
+        setWbInstructionMap(map)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [needsWbLookup])
 
   const activePhraseMap = useMemo(() => {
     const map = new Map()
@@ -160,7 +212,10 @@ export default function ReviewQueueModal({
   }, [phrases])
 
   const current = queue[idx] || null
-  const card = useMemo(() => (current ? getCardData(current, activePhraseMap) : null), [current, activePhraseMap])
+  const card = useMemo(
+    () => (current ? getCardData(current, activePhraseMap, wbInstructionMap) : null),
+    [current, activePhraseMap, wbInstructionMap],
+  )
   const intervals = useMemo(() => (current ? previewIntervals(current) : null), [current])
   const l1Trap = useMemo(() => (card?.answer ? detectL1Trap(card.answer) : null), [card])
   const csHits = useMemo(() => (card?.answer ? detectConnectedSpeech(card.answer) : []), [card])
@@ -284,6 +339,11 @@ export default function ReviewQueueModal({
 
             <div className="review-prompt-box">
               <span className="muted small">{card.promptLabel}</span>
+              {card.instruction && (
+                <p className="small" style={{ margin: '6px 0 4px', color: 'var(--foreground)', lineHeight: 1.45 }}>
+                  {card.instruction}
+                </p>
+              )}
               <p className="review-prompt-text">{card.prompt}</p>
               {card.subPrompt && !card.blindAudio && (
                 <span className="muted small">{card.subPrompt}</span>

@@ -79,6 +79,8 @@ export default function WorkbookPanel({
         {
           level: topic.level,
           topicId: topic.id,
+          exId: ex.id,
+          instruction: ex.instruction || '',
           prompt: `${item.label}) ${item.prompt}`,
           answer: item.answer,
         },
@@ -96,6 +98,8 @@ export default function WorkbookPanel({
       {
         level: topic.level,
         topicId: topic.id,
+        exId: ex.id,
+        instruction: ex.instruction || '',
         prompt: `${item.label}) ${item.prompt}`,
         answer: item.answer,
       },
@@ -218,6 +222,7 @@ export default function WorkbookPanel({
                             onClick={() => onGradeItem(id, 'good', {
                               topicId: topic.id,
                               exId: ex.id,
+                              instruction: ex.instruction || '',
                               prompt: item.prompt,
                               answer: 'Respuesta abierta',
                             }, 'wb')}

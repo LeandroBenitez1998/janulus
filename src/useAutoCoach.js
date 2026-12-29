@@ -60,7 +60,7 @@ export function useAutoCoach({ activeLevel = '' } = {}) {
     ({ expected, heard, source = 'practica', level = '' } = {}) => {
       const exp = String(expected || '').trim()
       const hrd = String(heard || '').trim()
-      if (!enabled || !exp || !hrd) return
+      if (!exp || !hrd) return
       if (normalize(exp) === normalize(hrd)) return
 
       const dedupeKey = `${source}::${normalize(exp)}::${normalize(hrd)}`
@@ -75,6 +75,25 @@ export function useAutoCoach({ activeLevel = '' } = {}) {
         .filter((t) => t?.status === 'extra' && t?.word)
         .map((t) => t.word)
       const lvl = level || activeLevel
+
+      // Always persist the real mistake even when automatic AI review is paused.
+      if (!enabled) {
+        const parts = []
+        if (missing.length) parts.push(`Faltó: ${missing.join(', ')}.`)
+        if (extra.length) parts.push(`Sobró: ${extra.join(', ')}.`)
+        recordErrors(
+          [
+            {
+              heard: hrd,
+              better: exp,
+              whyEs: parts.join(' ') || 'Revisar diferencia (Auto IA pausada).',
+            },
+          ],
+          lvl,
+          source,
+        )
+        return
+      }
       const reqId = (reqIdRef.current += 1)
       if (timerRef.current != null) window.clearTimeout(timerRef.current)
 

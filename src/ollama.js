@@ -81,7 +81,22 @@ export function recordErrors(errors, level = '', source = 'roleplay') {
       source,
       at: now,
     }))
-  const next = [...incoming, ...prev].slice(0, 60)
+  const next = [...incoming, ...prev].slice(0, 120)
+  try {
+    localStorage.setItem(ERRORS_KEY, JSON.stringify(next))
+  } catch {
+    /* almacenamiento no disponible */
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('janulus:errors-updated', { detail: next }))
+  }
+  return next
+}
+
+export function removeErrorById(id) {
+  const prev = loadErrorLog()
+  const next = prev.filter((e) => e?.id !== id)
+  if (next.length === prev.length) return prev
   try {
     localStorage.setItem(ERRORS_KEY, JSON.stringify(next))
   } catch {
