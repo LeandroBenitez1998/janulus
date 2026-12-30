@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { askOllamaBriefing, buildDailyPlan, getLocalBriefing, SESSION_MODES } from '../coach.js'
+import { useMemo } from 'react'
+import { buildDailyPlan, getLocalBriefing, SESSION_MODES } from '../coach.js'
 import { loadErrorLog } from '../ollama.js'
 import { computeTopicMastery } from '../science.js'
 import { computeFourStrandsFromTime, getStrandDailyTargets } from '../strands.js'
@@ -43,7 +43,6 @@ export default function TodayView({
   onChangeSessionMode,
   onClaimQuest,
   onClaimChest,
-  onSaveBriefing,
   onNavigate,
   onOpenReviewQueue,
   onOpenPlacement,
@@ -52,8 +51,6 @@ export default function TodayView({
   onOpenListening,
   onOpenSpeaking,
 }) {
-  const [askingCoach, setAskingCoach] = useState(false)
-  const [coachErr, setCoachErr] = useState(null)
   const errorLog = useMemo(() => loadErrorLog(), [])
 
   const plan = useMemo(
@@ -78,8 +75,6 @@ export default function TodayView({
     () => getStrandDailyTargets(coachState?.sessionMode || 'deep'),
     [coachState?.sessionMode],
   )
-  const aiBriefing =
-    coachState?.lastBriefing?.day === plan.day ? coachState.lastBriefing : null
 
   const levelInfo = curriculum?.levels?.[activeLevel]
   const topicIds = levelInfo?.topicIds || []
@@ -95,19 +90,6 @@ export default function TodayView({
     } else if (action.type === 'listening') onOpenListening()
     else if (action.type === 'speaking') onOpenSpeaking()
     else if (action.type === 'study') onOpenStudy(action.topicId || topicIds[0])
-  }
-
-  const handleAskAi = async () => {
-    setAskingCoach(true)
-    setCoachErr(null)
-    try {
-      const reply = await askOllamaBriefing(plan, activeLevel)
-      if (reply.text) onSaveBriefing(reply)
-    } catch {
-      setCoachErr('Ollama no respondió: mostrándote el briefing local.')
-    } finally {
-      setAskingCoach(false)
-    }
   }
 
   return (
@@ -131,14 +113,7 @@ export default function TodayView({
               : `Tu plan de hoy en ${activeLevel}.`}
           </h2>
 
-          <p className="coach-briefing">
-            {aiBriefing?.text || localBriefing}
-            {aiBriefing?.model && (
-              <span className="muted mono small"> · {aiBriefing.model}</span>
-            )}
-          </p>
-
-          {coachErr && <p className="muted small">{coachErr}</p>}
+          <p className="coach-briefing">{localBriefing}</p>
 
           <div className="coach-hero-controls">
             <div className="level-pills" role="group" aria-label="Nivel activo">
@@ -153,14 +128,6 @@ export default function TodayView({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-small"
-              onClick={handleAskAi}
-              disabled={askingCoach}
-            >
-              {askingCoach ? 'Pensando…' : 'Tip IA (Ollama)'}
-            </button>
             <button
               type="button"
               className="btn btn-ghost btn-small"

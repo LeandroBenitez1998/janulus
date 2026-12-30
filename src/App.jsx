@@ -514,14 +514,6 @@ export default function App() {
     commitGame(next)
   }, [commitGame])
 
-  const handleSaveBriefing = useCallback((briefing) => {
-    setCoachState((prev) => {
-      const next = { ...prev, lastBriefing: briefing }
-      saveCoachState(next)
-      return next
-    })
-  }, [])
-
   const handleChangeSessionMode = useCallback((modeId) => {
     playNotch()
     setCoachState((prev) => {
@@ -873,7 +865,6 @@ export default function App() {
             onChangeSessionMode={handleChangeSessionMode}
             onClaimQuest={handleClaimQuest}
             onClaimChest={handleClaimChest}
-            onSaveBriefing={handleSaveBriefing}
             onNavigate={setTab}
             onOpenReviewQueue={openDueReview}
             onOpenPlacement={openPlacement}
@@ -1022,7 +1013,7 @@ export default function App() {
           </button>
         </span>
         <span className="muted">
-          Blood 0.0.25 (ABI v0.3 · Matriz + Diff LCS + SM-2) → WASM
+          Blood 0.0.26 (ABI v0.6 · Motor completo) → WASM
           {engine.ms != null ? ` · motor: ${engine.ms.toFixed(1)} ms` : ''}
         </span>
       </footer>
