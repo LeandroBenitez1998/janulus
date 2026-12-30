@@ -1,6 +1,6 @@
 namespace janulus_server
 
-// Local persistence server for Janulus Studio powered by Blood 0.0.25 + http + bsqlite.
+// Local persistence server for Janulus Studio powered by Blood 0.0.26 + http + bsqlite.
 // Listens strictly on 127.0.0.1:3001 (or JANULUS_PORT) and stores allowed janulus.* keys
 // inside data/janulus.sqlite (excluded from git).
 
@@ -273,7 +273,7 @@ fn handle_request(mut db: bsqlite.Database, req: ParsedHttp, now_ms: i64) -> htt
         }
         return json_http_response(
             200u16,
-            std.json.encode(HealthReply { ok: true, db: "bsqlite", engine: "blood-0.0.25", keys: cnt }),
+            std.json.encode(HealthReply { ok: true, db: "bsqlite", engine: "blood-0.0.26", keys: cnt }),
             req.origin,
         )
     }
@@ -406,7 +406,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdi
                 return 1u8
             }
         }
-        let _ = std.sys.Stdio.write_out("janulus_server (blood 0.0.25 + http + bsqlite) listening on http://127.0.0.1:$port ($db_path)\n") catch {
+        let _ = std.sys.Stdio.write_out("janulus_server (blood 0.0.26 + http + bsqlite) listening on http://127.0.0.1:$port ($db_path)\n") catch {
             std.sys.IoError { .. } => (),
         }
         while true {

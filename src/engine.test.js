@@ -43,7 +43,7 @@ function callWasm(e, fnName, payload) {
   }
 }
 
-describe('Blood 0.0.25 WASM engine v0.3.0 parity', () => {
+describe('Blood 0.0.26 WASM engine v0.6.0 parity', () => {
   test('exports full v0.3 ABI and filters blank rows with truncation metadata', async () => {
     const e = await loadRawWasm()
     expect(typeof e.janulus_generate).toBe('function')

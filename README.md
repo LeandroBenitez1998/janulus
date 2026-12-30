@@ -2,14 +2,14 @@
 
 Estudio local-first para aprender inglés (**A1 → C1**) basado en el **método de permutación de Powell Janulus**, repaso espaciado (**SM-2**), las **4 vías de Paul Nation** en tiempo real, exámenes cronometrados estilo **IELTS** y tutor bilingüe con **Ollama local**.
 
-Su motor de dominio está escrito en **[Blood `0.0.25`](https://blood-lang.org)** y compilado a **WebAssembly** (`engine/`, ABI `v0.6.0`), acompañado por un servidor local opcional de persistencia escrito también en **Blood** con **`http` + `bsqlite`** (`server/`).
+Su motor de dominio está escrito en **[Blood `0.0.26`](https://blood-lang.org)** y compilado a **WebAssembly** (`engine/`, ABI `v0.6.0`), acompañado por un servidor local opcional de persistencia escrito también en **Blood** con **`http` + `bsqlite`** (`server/`).
 
 ## Stack real
 
 | Capa | Tecnología | Detalle |
 | --- | --- | --- |
-| **Motor de dominio (WASM)** | Blood `0.0.25` → WebAssembly | `12` archivos `.blood` (`5.026` líneas, `176 KB`), `15` símbolos FFI (`src/engine/janulus_engine.wasm`) |
-| **Servidor SQLite local (opcional)** | Blood `0.0.25` (`http` + `bsqlite`) | `2` archivos `.blood` (`457` líneas, `15 KB`), binario nativo en `data/janulus-server` (`127.0.0.1:3001`) |
+| **Motor de dominio (WASM)** | Blood `0.0.26` → WebAssembly | `12` archivos `.blood` (`5.026` líneas, `176 KB`), `15` símbolos FFI (`src/engine/janulus_engine.wasm`) |
+| **Servidor SQLite local (opcional)** | Blood `0.0.26` (`http` + `bsqlite`) | `2` archivos `.blood` (`457` líneas, `15 KB`), binario nativo en `data/janulus-server` (`127.0.0.1:3001`) |
 | **Interfaz web** | React 19 + Vite 8 + CSS puro | Router SPA `/` (`9` secciones), dashboard glass editorial en `/` y `/progreso`, Web Speech API y `MediaRecorder` |
 | **IA local (opcional)** | Ollama | Prof. Julian bilingüe, roleplay, retelling y feedback de exámenes (`qwen3.5:0.8b`, `gpt-oss:20b`) |
 | **Pipeline de contenido** | Python (`scripts/content/`) | Generadores portables y validadores para regenerar `public/data/` en local |
@@ -47,7 +47,7 @@ El WASM ya compilado vive en `src/engine/janulus_engine.wasm`, así que **no nec
 Por defecto todo se guarda en `localStorage` (con respaldo manual `.json` e indicador semanal en `/progreso`). Para activar sincronización automática contra SQLite local (`data/janulus.sqlite`, excluido de git):
 
 ```bash
-bun run server:build   # compila server/ con Blood 0.0.25 -> data/janulus-server
+bun run server:build   # compila server/ con Blood 0.0.26 -> data/janulus-server
 bun run server:start   # inicia HTTP en http://127.0.0.1:3001
 ```
 
@@ -55,7 +55,7 @@ Con el servidor levantado, Vite hace proxy de `/api → http://127.0.0.1:3001` y
 
 ### Recompilar el motor Blood (WASM)
 
-Solo si modificas `engine/*.blood`. Requiere Blood `0.0.25+` y, en macOS, `llvm` + `lld` (`wasm-ld`) de Homebrew:
+Solo si modificas `engine/*.blood`. Requiere Blood `0.0.26+` y, en macOS, `llvm` + `lld` (`wasm-ld`) de Homebrew:
 
 ```bash
 bun run engine:test    # pruebas nativas de Blood (27 tests)
@@ -78,7 +78,7 @@ python3 scripts/content/validate_ielts.py
 ## Arquitectura
 
 ```text
-engine/                     Blood 0.0.25 -> WASM (ABI v0.6.0, 15 símbolos FFI)
+engine/                     Blood 0.0.26 -> WASM (ABI v0.6.0, 15 símbolos FFI)
   main.blood                generación v1/v2, diff LCS, SM-2 base y janulus_root
   strands.blood             cálculo de las 4 vías de Paul Nation
   coach.blood               calendario gregoriano, racha, semana y plan diario
@@ -90,7 +90,7 @@ engine/                     Blood 0.0.25 -> WASM (ABI v0.6.0, 15 símbolos FFI)
   exams.blood               puntaje objetivo, rúbrica heurística y floor IELTS
   format.blood              formateo editorial de gramática e IELTS
   tutor_context.blood       guía contextual, roadmap y estado de Prof. Julian
-server/                     Blood 0.0.25 native binary (http + bsqlite)
+server/                     Blood 0.0.26 native binary (http + bsqlite)
   main.blood                GET /api/health, GET/PUT /api/state (loopback only)
 src/
   engine/janulus_engine.wasm   binario compilado
