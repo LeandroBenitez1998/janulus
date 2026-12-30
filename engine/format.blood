@@ -12,6 +12,8 @@ pub struct GrammarNotePart {
 pub struct GrammarBlockOut {
     pub kind: str
     pub num: str
+    pub depth: u64
+    pub key: str
     pub text: str
     pub examples: str
     pub notes: Vec<GrammarNotePart>
@@ -193,7 +195,141 @@ fn join_wrapped_lines(lines: [str]) -> str {
 }
 
 fn make_grammar_simple(kind: str, text: str, examples: str) -> GrammarBlockOut {
-    GrammarBlockOut { kind: kind.clone(), num: "", text: text.clone(), examples: examples.clone(), notes: [] }
+    GrammarBlockOut {
+        kind: kind.clone(),
+        num: "",
+        depth: 0,
+        key: "",
+        text: text.clone(),
+        examples: examples.clone(),
+        notes: [],
+    }
+}
+
+fn make_grammar_kv(kind: str, key: str, text: str, examples: str) -> GrammarBlockOut {
+    GrammarBlockOut {
+        kind: kind.clone(),
+        num: "",
+        depth: 0,
+        key: key.clone(),
+        text: text.clone(),
+        examples: examples.clone(),
+        notes: [],
+    }
+}
+
+fn parse_u64_digits(s: str) -> u64 {
+    let acc: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return 0 }
+        acc = acc * 10 + (b - '0').to_u64()
+    }
+    acc
+}
+
+fn match_glossary_bullet(s: str) -> (bool, str, str) {
+    if !s.starts_with("- ") && !s.starts_with("\u{2022} ") {
+        return (false, "", "")
+    }
+    let body = if s.starts_with("- ") { s[2..s.len()].trim() } else { s[4..s.len()].trim() }
+    let sep_pos: Option<u64> = try {
+        Option.Some { value: body.find(" -- ")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match sep_pos {
+        .Some { value: idx } => {
+            if idx == 0 || idx > 64 { return (false, "", "") }
+            let term = body[0..idx].trim()
+            let def = body[(idx + 4)..body.len()].trim()
+            if term.is_empty() || def.is_empty() { return (false, "", "") }
+            (true, term.clone(), def.clone())
+        }
+        .None => (false, "", ""),
+    }
+}
+
+fn match_word_pair_line(s: str) -> (bool, str, str, str) {
+    if s.is_empty() || s.len() > 130 { return (false, "", "", "") }
+    if s.starts_with("- ") || s.starts_with("http") { return (false, "", "", "") }
+    let first_b = s.byte(0)
+    if !is_upper_ascii(first_b) && !(first_b >= 'a' && first_b <= 'z') {
+        return (false, "", "", "")
+    }
+    let sep = " --- "
+    let p_long: Option<u64> = try {
+        Option.Some { value: s.find(" --- ")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    let sep_idx: u64 = 0
+    let sep_len: u64 = 0
+    match p_long {
+        .Some { value: idx } => { sep_idx = idx; sep_len = sep.len() }
+        .None => {
+            let p_short: Option<u64> = try {
+                Option.Some { value: s.find(" - ")? }
+            } catch {
+                NotFound { .. } => Option.None,
+            }
+            match p_short {
+                .Some { value: idx } => { sep_idx = idx; sep_len = 3 }
+                .None => return (false, "", "", ""),
+            }
+        }
+    }
+    if sep_idx == 0 || sep_idx > 48 { return (false, "", "", "") }
+    let left = s[0..sep_idx].trim()
+    let right_raw = s[(sep_idx + sep_len)..s.len()].trim()
+    if left.is_empty() || right_raw.is_empty() { return (false, "", "", "") }
+    if left.split(" ").len() > 5 { return (false, "", "", "") }
+    if left.ends_with(".") || left.ends_with(",") || left.ends_with(":") { return (false, "", "", "") }
+    // Ensure right side looks like a concise pair target rather than a full sentence with another dash.
+    let has_period_in_mid = right_raw.contains(". ")
+    if has_period_in_mid { return (false, "", "", "") }
+    let note = ""
+    let right = right_raw.clone()
+    let paren: Option<u64> = try {
+        Option.Some { value: right_raw.find(" (")? }
+    } catch {
+        NotFound { .. } => Option.None,
+    }
+    match paren {
+        .Some { value: pidx } => {
+            if pidx > 0 && right_raw.ends_with(")") {
+                right = right_raw[0..pidx].trim().clone()
+                note = right_raw[(pidx + 2)..(right_raw.len() - 1)].trim().clone()
+            }
+        }
+        .None => (),
+    }
+    if right.split(" ").len() > 7 { return (false, "", "", "") }
+    (true, left.clone(), right, note)
+}
+
+fn push_flushed_rule(
+    rule_num: str,
+    rule_depth: u64,
+    rule_text: str,
+    rule_extra: [str],
+    mut blocks: Vec<GrammarBlockOut>,
+) {
+    let split = find_example_split(rule_text)
+    let notes: Vec<GrammarNotePart> = []
+    for ex in rule_extra {
+        let ns = find_example_split(ex)
+        notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+    }
+    blocks.push(GrammarBlockOut {
+        kind: "rule",
+        num: rule_num.clone(),
+        depth: rule_depth,
+        key: "",
+        text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
+        examples: split.1,
+        notes: notes,
+    })
 }
 
 fn flush_grammar_buf(
@@ -226,56 +362,99 @@ pub fn format_grammar_body(raw_body: str) -> Vec<GrammarBlockOut> {
     let buffer: Vec<str> = []
     let has_rule = false
     let rule_num = ""
+    let rule_depth: u64 = 0
     let rule_text = ""
     let rule_extra: Vec<str> = []
+    let parent_num: u64 = 0
+    let parent_ended_colon = false
+    let in_sub = false
+    let last_sub: u64 = 0
+    let has_glossary = false
+    let g_key = ""
+    let g_def = ""
+    let g_ex: Vec<str> = []
 
     for raw_line in normalized.lines() {
         let s = raw_line.trim()
         if s.is_empty() {
+            if has_glossary {
+                blocks.push(make_grammar_kv("glossary", g_key, g_def, join_wrapped_lines(g_ex)))
+                has_glossary = false
+                g_key = ""
+                g_def = ""
+                g_ex = []
+                continue
+            }
             flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
             if has_rule {
-                let split = find_example_split(rule_text)
-                let notes: Vec<GrammarNotePart> = []
-                for ex in rule_extra {
-                    let ns = find_example_split(ex)
-                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+                let final_body = find_example_split(rule_text).0
+                if rule_depth == 0 && final_body.ends_with(":") {
+                    parent_ended_colon = true
                 }
-                blocks.push(GrammarBlockOut {
-                    kind: "rule",
-                    num: rule_num.clone(),
-                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
-                    examples: split.1,
-                    notes: notes,
-                })
+                push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
                 has_rule = false
                 rule_num = ""
+                rule_depth = 0
                 rule_text = ""
                 rule_extra = []
             }
             continue
         }
 
-        if is_likely_grammar_subheading(s) {
+        // Handle "- term -- definition" glossary entries cleanly (never flatten into wall-of-text).
+        let gm = match_glossary_bullet(s)
+        if gm.0 {
+            if has_glossary {
+                blocks.push(make_grammar_kv("glossary", g_key, g_def, join_wrapped_lines(g_ex)))
+                g_ex = []
+            }
             flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
             if has_rule {
-                let split = find_example_split(rule_text)
-                let notes: Vec<GrammarNotePart> = []
-                for ex in rule_extra {
-                    let ns = find_example_split(ex)
-                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
+                let final_body = find_example_split(rule_text).0
+                if rule_depth == 0 && final_body.ends_with(":") {
+                    parent_ended_colon = true
                 }
-                blocks.push(GrammarBlockOut {
-                    kind: "rule",
-                    num: rule_num.clone(),
-                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
-                    examples: split.1,
-                    notes: notes,
-                })
+                push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
                 has_rule = false
                 rule_num = ""
+                rule_depth = 0
                 rule_text = ""
                 rule_extra = []
             }
+            has_glossary = true
+            g_key = gm.1
+            g_def = gm.2
+            continue
+        }
+
+        // Close an open glossary entry when a contrast/note marker or new rule/subheading starts.
+        if has_glossary && (starts_with_note_marker(s) || is_likely_grammar_subheading(s) || match_rule_prefix(s).0) {
+            blocks.push(make_grammar_kv("glossary", g_key, g_def, join_wrapped_lines(g_ex)))
+            has_glossary = false
+            g_key = ""
+            g_def = ""
+            g_ex = []
+        }
+
+        if has_glossary {
+            g_ex.push(s.clone())
+            continue
+        }
+
+        if is_likely_grammar_subheading(s) {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            if has_rule {
+                push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
+                has_rule = false
+                rule_num = ""
+                rule_depth = 0
+                rule_text = ""
+                rule_extra = []
+            }
+            parent_num = 0
+            parent_ended_colon = false
+            in_sub = false
+            last_sub = 0
             blocks.push(make_grammar_simple("subheading", strip_trailing_colon(s), ""))
             continue
         }
@@ -283,26 +462,58 @@ pub fn format_grammar_body(raw_body: str) -> Vec<GrammarBlockOut> {
         let rm = match_rule_prefix(s)
         if rm.0 {
             flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            let prev_ended_colon = parent_ended_colon
             if has_rule {
-                let split = find_example_split(rule_text)
-                let notes: Vec<GrammarNotePart> = []
-                for ex in rule_extra {
-                    let ns = find_example_split(ex)
-                    notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
-                }
-                blocks.push(GrammarBlockOut {
-                    kind: "rule",
-                    num: rule_num.clone(),
-                    text: if split.0.is_empty() { rule_text.clone() } else { split.0 },
-                    examples: split.1,
-                    notes: notes,
-                })
+                let prev_body = find_example_split(rule_text).0
+                prev_ended_colon = prev_body.ends_with(":")
+                push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
+            }
+            let n = parse_u64_digits(rm.1)
+            if !in_sub && parent_num > 0 && n == 1 && prev_ended_colon {
+                in_sub = true
+                last_sub = 1
+                rule_num = "$parent_num.1"
+                rule_depth = 1
+                parent_ended_colon = false
+            } else if in_sub && n == parent_num + 1 && (n <= last_sub || n > last_sub + 1) {
+                in_sub = false
+                last_sub = 0
+                parent_num = n
+                rule_num = "$n"
+                rule_depth = 0
+                parent_ended_colon = rm.2.ends_with(":")
+            } else if in_sub && n > 0 && n == last_sub + 1 {
+                last_sub = n
+                rule_num = "$parent_num.$n"
+                rule_depth = 1
+            } else {
+                in_sub = false
+                last_sub = 0
+                parent_num = n
+                rule_num = rm.1
+                rule_depth = 0
+                parent_ended_colon = rm.2.ends_with(":")
             }
             has_rule = true
-            rule_num = rm.1
             rule_text = ""
             rule_extra = []
             buffer.push(rm.2)
+            continue
+        }
+
+        // Concise "Singular - plural" / "Term --- pair" rows stay structured instead of flattening.
+        let pm = match_word_pair_line(s)
+        if pm.0 {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+            if has_rule {
+                push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
+                has_rule = false
+                rule_num = ""
+                rule_depth = 0
+                rule_text = ""
+                rule_extra = []
+            }
+            blocks.push(make_grammar_kv("pair", pm.1, pm.2, pm.3))
             continue
         }
 
@@ -314,27 +525,23 @@ pub fn format_grammar_body(raw_body: str) -> Vec<GrammarBlockOut> {
             continue
         }
 
+        // Inside a prose wall, split out a contrast/note sentence that starts on a new line.
+        if !has_rule && starts_with_note_marker(s) && buffer.len() > 0 {
+            flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
+        }
+
         if raw_line.contains("  ") && buffer.len() > 0 {
             flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
         }
         buffer.push(s.clone())
     }
 
+    if has_glossary {
+        blocks.push(make_grammar_kv("glossary", g_key, g_def, join_wrapped_lines(g_ex)))
+    }
     flush_grammar_buf(mut buffer, has_rule, mut rule_text, mut rule_extra, mut blocks)
     if has_rule {
-        let split = find_example_split(rule_text)
-        let notes: Vec<GrammarNotePart> = []
-        for ex in rule_extra {
-            let ns = find_example_split(ex)
-            notes.push(GrammarNotePart { body: ns.0, examples: ns.1 })
-        }
-        blocks.push(GrammarBlockOut {
-            kind: "rule",
-            num: rule_num,
-            text: if split.0.is_empty() { rule_text } else { split.0 },
-            examples: split.1,
-            notes: notes,
-        })
+        push_flushed_rule(rule_num, rule_depth, rule_text, rule_extra, mut blocks)
     }
     blocks
 }
