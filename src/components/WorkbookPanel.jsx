@@ -2,8 +2,22 @@ import { useState } from 'react'
 import { checkAnswer } from '../data.js'
 import { computeWorkbookProgress } from '../science.js'
 import { getStatus, wbKey } from '../srs.js'
+import { blankKey, getInlineBlanks, joinBlankValues } from '../workbookFormat.js'
 
 const WB_DRAFTS_KEY = 'janulus.wb_drafts.v1'
+
+// Claves con dos partes separadas por guion, p. ej. «reads – lee».
+const PAIRED_ANSWER_RE = /\s[–—−-]\s+\S/
+
+function hasPairedAnswers(ex) {
+  if (ex.open) return false
+  return Boolean(
+    ex.items?.some(
+      (item) =>
+        item.answer && PAIRED_ANSWER_RE.test(item.answer) && !getInlineBlanks(item),
+    ),
+  )
+}
 
 function loadDrafts() {
   try {
@@ -45,30 +59,51 @@ export default function WorkbookPanel({
     )
   }
 
-  const updateInput = (id, value) => {
+  const updateDraft = (draftId, value) => {
     setInputs((prev) => {
-      const next = { ...prev, [id]: value }
+      const next = { ...prev, [draftId]: value }
       saveDrafts(next)
       return next
     })
-    if (checked[id]) {
+    const itemId = draftId.split('::')[0]
+    if (checked[itemId]) {
       setChecked((prev) => {
         const next = { ...prev }
-        delete next[id]
+        delete next[itemId]
         return next
       })
     }
   }
 
+  const updateInput = (id, value) => updateDraft(id, value)
+
   const handleCheck = (ex, item) => {
     const id = wbKey(ex.id, item.label)
-    const result = checkAnswer(inputs[id] || '', item.answer)
+    const inline = getInlineBlanks(item)
+    let result
+    let heard
+    if (inline) {
+      const values = inline.parts.map((_, index) => inputs[blankKey(id, index)] || '')
+      const partResults = values.map((value, index) =>
+        checkAnswer(value, inline.parts[index]),
+      )
+      const empty = partResults.every((part) => part.empty)
+      result = {
+        match: !empty && partResults.every((part) => part.match),
+        empty,
+        parts: partResults.map((part) => part.match),
+      }
+      heard = joinBlankValues(values)
+    } else {
+      result = checkAnswer(inputs[id] || '', item.answer)
+      heard = (inputs[id] || '').trim()
+    }
     setChecked((prev) => ({ ...prev, [id]: result }))
     if (!result.empty && item.answer) {
       if (!result.match) {
         onMistake?.({
           expected: item.answer,
-          heard: (inputs[id] || '').trim(),
+          heard,
           source: 'workbook',
           level: topic.level || '',
         })
@@ -181,32 +216,68 @@ export default function WorkbookPanel({
 
             {ex.instruction && <p className="wb-instruction">{ex.instruction}</p>}
 
+            {hasPairedAnswers(ex) && (
+              <p className="wb-format-hint">
+                <strong>Formato:</strong> escribí las dos partes separadas por un guion, por ejemplo «go – ir». Se acepta <code>-</code>, <code>–</code> o un espacio; tampoco hace falta escribir las tildes.
+              </p>
+            )}
+
             {ex.items?.length > 0 ? (
               <div className="wb-items">
                 {ex.items.map((item) => {
                   const id = wbKey(ex.id, item.label)
                   const st = checked[id]
                   const srsStatus = getStatus(srs, id)
+                  const inline = getInlineBlanks(item)
                   return (
                     <div
                       className={`wb-item ${st ? (st.match ? 'wb-ok' : 'wb-warn') : ''}`}
                       key={id}
                     >
-                      <p className="wb-prompt">
-                        <span className="mono wb-label">{item.label})</span> {item.prompt}
+                      <p className={`wb-prompt ${inline ? 'wb-prompt-inline' : ''}`}>
+                        <span className="mono wb-label">{item.label})</span>{' '}
+                        {inline
+                          ? inline.tokens.map((token, tokenIndex) => {
+                              if (token.type === 'text') {
+                                return <span key={tokenIndex}>{token.text}</span>
+                              }
+                              const draftId = blankKey(id, token.index)
+                              const partOk = st?.parts ? st.parts[token.index] : st?.match
+                              return (
+                                <input
+                                  key={tokenIndex}
+                                  type="text"
+                                  className={`input wb-inline-input ${
+                                    st ? (partOk ? 'wb-inline-ok' : 'wb-inline-warn') : ''
+                                  }`}
+                                  placeholder={token.label || '…'}
+                                  value={inputs[draftId] || ''}
+                                  onChange={(e) => updateDraft(draftId, e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && item.answer) handleCheck(ex, item)
+                                  }}
+                                  aria-label={`Ejercicio ${ex.number} ítem ${item.label}${
+                                    token.label ? ` ${token.label}` : ` espacio ${token.index + 1}`
+                                  }`}
+                                />
+                              )
+                            })
+                          : item.prompt}
                       </p>
                       <div className="wb-input-row">
-                        <input
-                          type="text"
-                          className="input wb-input"
-                          placeholder={ex.open ? 'Escribí tu propuesta…' : 'Escribí tu respuesta…'}
-                          value={inputs[id] || ''}
-                          onChange={(e) => updateInput(id, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && item.answer) handleCheck(ex, item)
-                          }}
-                          aria-label={`Ejercicio ${ex.number} ítem ${item.label}`}
-                        />
+                        {!inline && (
+                          <input
+                            type="text"
+                            className="input wb-input"
+                            placeholder={ex.open ? 'Escribí tu propuesta…' : 'Escribí tu respuesta…'}
+                            value={inputs[id] || ''}
+                            onChange={(e) => updateInput(id, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && item.answer) handleCheck(ex, item)
+                            }}
+                            aria-label={`Ejercicio ${ex.number} ítem ${item.label}`}
+                          />
+                        )}
                         {item.answer ? (
                           <button
                             type="button"
@@ -255,7 +326,9 @@ export default function WorkbookPanel({
                               <button
                                 type="button"
                                 className="link-btn"
-                                onClick={() => speech.speak(item.answer)}
+                                onClick={() =>
+                                  speech.speak(String(item.answer).replace(/\s+[–—−-]\s+/g, ', '))
+                                }
                               >
                                 Escuchar
                               </button>

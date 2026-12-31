@@ -135,23 +135,35 @@ export function shuffle(items, seed = 0) {
 /** Normalización flexible para comparar respuestas del Workbook del usuario contra la clave. */
 export function normalizeAnswer(text) {
   return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
     .replace(/[“”"]/g, '')
     .replace(/[.,;:!?¡¿()]/g, ' ')
+    .replace(/[\p{Pd}−~∼]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function expandParentheticalVariants(text) {
+  const match = String(text).match(/\(([^)]+)\)/)
+  if (!match) return [String(text)]
+  const withSuffix = String(text).replace(match[0], match[1])
+  const without = String(text).replace(match[0], '')
+  return [...new Set([...expandParentheticalVariants(withSuffix), ...expandParentheticalVariants(without)])]
 }
 
 export function checkAnswer(userInput, expected) {
   const u = normalizeAnswer(userInput)
   if (!u || !expected) return { match: false, empty: !u }
-  const variants = String(expected)
+  const expectedVariants = String(expected)
     .split(/\s*\/\s*|\s+o\s+/i)
+    .flatMap(expandParentheticalVariants)
     .map(normalizeAnswer)
     .filter(Boolean)
   const expNorm = normalizeAnswer(expected)
-  if (u === expNorm || variants.includes(u)) return { match: true, empty: false }
+  if (u === expNorm || expectedVariants.includes(u)) return { match: true, empty: false }
   return { match: false, empty: false }
 }
 

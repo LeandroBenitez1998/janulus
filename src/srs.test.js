@@ -85,6 +85,38 @@ describe('checkAnswer', () => {
     expect(checkAnswer('wrong answer', 'to take / taking').match).toBe(false)
     expect(checkAnswer('   ', 'hello').empty).toBe(true)
   })
+
+  test('accepts dash variants and spaces as the separator between paired parts', () => {
+    expect(checkAnswer('live - vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live – vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live — vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live ‐ vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live ‑ vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live − vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live-vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('live   -   vivimos', 'live – vivimos').match).toBe(true)
+    expect(checkAnswer('like gusta', 'like – gusta').match).toBe(true)
+    expect(checkAnswer('work -  trabajas', 'work – trabajas').match).toBe(true)
+  })
+
+  test('ignores accents in answers', () => {
+    expect(checkAnswer('ingles', 'inglés').match).toBe(true)
+    expect(checkAnswer('ingles', 'Inglés').match).toBe(true)
+  })
+
+  test('accepts parenthetical endings with or without the suffix', () => {
+    expect(checkAnswer('profesora', 'profesor(a)').match).toBe(true)
+    expect(checkAnswer('profesor', 'profesor(a)').match).toBe(true)
+    expect(checkAnswer('teacher profesora', 'teacher – profesor(a)').match).toBe(true)
+    expect(checkAnswer('profesores', 'profesor(a)').match).toBe(false)
+  })
+
+  test('still rejects missing parts or misspellings in paired answers', () => {
+    expect(checkAnswer('reads', 'reads – lee').match).toBe(false)
+    expect(checkAnswer('playjuega', 'play – juegan').match).toBe(false)
+    expect(checkAnswer('live – vivo', 'live – vivimos').match).toBe(false)
+  })
 })
 
 describe('gloss normalization & grade suggestion', () => {

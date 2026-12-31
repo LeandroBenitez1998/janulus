@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { initEngine } from './engine.js'
-import { formatGrammarBody } from './grammarFormat.js'
+import { formatGrammarBody, parseExampleChips, splitTranslation } from './grammarFormat.js'
 
 beforeAll(async () => {
   await initEngine(readFileSync(resolve(import.meta.dir, 'engine/janulus_engine.wasm')))
@@ -72,5 +72,28 @@ describe('grammarFormat', () => {
     const pBlocks = formatGrammarBody(pairs)
     expect(pBlocks[1]).toMatchObject({ type: 'pair', key: 'Criterion', text: 'criteria' })
     expect(pBlocks[2]).toMatchObject({ type: 'pair', key: 'Datum', text: 'data' })
+  })
+
+  test('splits curated translations and ignores commas inside parentheses', () => {
+    expect(splitTranslation('Many cattle were here. || Mucho ganado estaba aquí.')).toEqual({
+      text: 'Many cattle were here.',
+      translation: 'Mucho ganado estaba aquí.',
+    })
+    expect(splitTranslation('Sin traducción')).toEqual({
+      text: 'Sin traducción',
+      translation: '',
+    })
+
+    const chips = parseExampleChips(
+      'Irish (adj.), the Irish (los irlandeses); an Englishman, an Englishwoman (un inglés, una inglesa).',
+    )
+    expect(chips).toEqual([
+      { left: 'Irish (adj.)', right: 'the Irish (los irlandeses)' },
+      { left: 'an Englishman', right: 'an Englishwoman (un inglés, una inglesa)' },
+    ])
+    expect(parseExampleChips('bus, buses; glass, glasses. || autobús, autobuses; vaso, vasos.')).toEqual([
+      { left: 'bus', right: 'buses' },
+      { left: 'glass', right: 'glasses' },
+    ])
   })
 })

@@ -244,6 +244,8 @@ export default function StudyView({
               topicId={meta?.id}
               wbProgress={currentWbProgress}
               presetId={meta?.presetId}
+              srs={srs}
+              speech={speech}
               onGoWorkbook={() => setSubtab('workbook')}
               onOpenPreset={onOpenPreset}
             />

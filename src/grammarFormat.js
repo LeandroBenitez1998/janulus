@@ -36,9 +36,32 @@ export function formatGrammarBody(rawBody) {
   })
 }
 
+/** Splits curated "English || Spanish" example text into its two parts. */
+export function splitTranslation(raw) {
+  const value = String(raw || '')
+  const idx = value.indexOf(' || ')
+  if (idx === -1) return { text: value.trim(), translation: '' }
+  return {
+    text: value.slice(0, idx).trim(),
+    translation: value.slice(idx + 4).trim(),
+  }
+}
+
+function findTopLevelComma(part) {
+  let depth = 0
+  for (let i = 0; i < part.length - 1; i += 1) {
+    const ch = part[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')' && depth > 0) depth -= 1
+    else if (ch === ',' && part[i + 1] === ' ' && depth === 0) return i
+  }
+  return -1
+}
+
 /** Splits semicolon-separated examples into scannable "a → b" chips when applicable. */
 export function parseExampleChips(raw) {
-  const cleaned = String(raw || '').trim().replace(/\.$/, '')
+  const { text } = splitTranslation(raw)
+  const cleaned = text.trim().replace(/\.$/, '')
   if (!cleaned || !cleaned.includes(';')) return null
   const parts = cleaned
     .split(';')
@@ -46,8 +69,8 @@ export function parseExampleChips(raw) {
     .filter(Boolean)
   if (parts.length < 2) return null
   return parts.map((part) => {
-    const commaIdx = part.indexOf(', ')
-    if (commaIdx > 0 && part.indexOf(', ', commaIdx + 2) === -1) {
+    const commaIdx = findTopLevelComma(part)
+    if (commaIdx > 0 && findTopLevelComma(part.slice(commaIdx + 2)) === -1) {
       return {
         left: part.slice(0, commaIdx).trim(),
         right: part.slice(commaIdx + 2).trim(),

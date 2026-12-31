@@ -159,6 +159,62 @@ export function useSpeech() {
     [synth, clearScheduled, pickVoiceAndLang, rate],
   )
 
+  /** Speaks several short utterances in order, pausing briefly between them. */
+  const speakSequence = useCallback(
+    (parts, opts = {}) => {
+      if (!synth) return
+      const list = (Array.isArray(parts) ? parts : [parts])
+        .map((part) => String(part ?? '').trim())
+        .filter(Boolean)
+      if (!list.length) return
+
+      clearScheduled()
+      const runId = seqRef.current
+      synth.cancel()
+      playRoll()
+
+      const { chosen, lang } = pickVoiceAndLang(opts)
+      const pieceRate = opts.rate ?? rate
+      const gapMs = opts.gapMs ?? 240
+      speakingRef.current = true
+      setSpeaking(true)
+
+      const speakNext = (index) => {
+        if (runId !== seqRef.current) return
+        if (index >= list.length) {
+          speakingRef.current = false
+          setSpeaking(false)
+          opts.onEnd?.()
+          return
+        }
+        const u = new SpeechSynthesisUtterance(list[index])
+        u.lang = lang
+        if (chosen) u.voice = chosen
+        u.rate = pieceRate
+        u.onend = () => {
+          if (runId !== seqRef.current) return
+          if (index + 1 >= list.length) {
+            speakingRef.current = false
+            setSpeaking(false)
+            opts.onEnd?.()
+            return
+          }
+          pauseTimerRef.current = window.setTimeout(() => speakNext(index + 1), gapMs)
+        }
+        u.onerror = () => {
+          if (runId !== seqRef.current) return
+          speakingRef.current = false
+          setSpeaking(false)
+          opts.onError?.()
+        }
+        synth.speak(u)
+      }
+
+      speakNext(0)
+    },
+    [synth, clearScheduled, pickVoiceAndLang, rate],
+  )
+
   const stop = useCallback(() => {
     clearScheduled()
     if (speakingRef.current) playHold()
@@ -195,6 +251,7 @@ export function useSpeech() {
     changeRate,
     speak,
     speakSlowWords,
+    speakSequence,
     stop,
     speaking,
   }
